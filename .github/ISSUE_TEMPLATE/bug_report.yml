@@ -1,0 +1,31 @@
+name: Bug report / 问题反馈
+description: Report a bug in backend, frontend, report_client, or remote_worker / 反馈服务端、前端、上报客户端或远程 Worker 问题
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened? / 问题描述
+      description: Briefly describe the issue and expected behavior. / 简述遇到的问题和预期表现。
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component / 所属模块
+      options:
+        - Backend / Docker
+        - Frontend UI
+        - report_client.py (Hooks / Collector)
+        - remote_worker.py (Remote Execution)
+        - AI Scoring / Voice Input
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Environment & steps to reproduce / 环境与复现步骤
+      placeholder: |
+        - OS / Python / Docker version:
+        - Dashboard version (VERSION):
+        - Steps & redacted logs (remove tokens/URLs):

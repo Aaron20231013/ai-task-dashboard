@@ -1,0 +1,2347 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>AI 任务看板</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23161513'/%3E%3Crect x='6' y='17' width='4.5' height='7' rx='1.5' fill='%23f6f5f2' fill-opacity='0.55'/%3E%3Crect x='13.75' y='12' width='4.5' height='12' rx='1.5' fill='%23f6f5f2' fill-opacity='0.9'/%3E%3Crect x='21.5' y='7' width='4.5' height='17' rx='1.5' fill='%234f8fe6'/%3E%3Crect x='6' y='26' width='20' height='1.5' rx='0.75' fill='%23f6f5f2' fill-opacity='0.28'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="https://unpkg.com/element-plus@2.9.1/dist/index.css">
+  <link rel="stylesheet" href="https://unpkg.com/@highlightjs/cdn-assets@11.9.0/styles/github.min.css">
+  <link rel="stylesheet" href="__STATIC_ROOT__/dashboard.css">
+  <link rel="modulepreload" href="__STATIC_ROOT__/dashboard.mjs">
+  <script src="https://unpkg.com/vue@3.5.13/dist/vue.global.prod.js"></script>
+  <script src="https://unpkg.com/element-plus@2.9.1/dist/index.full.min.js"></script>
+  <script src="https://unpkg.com/echarts@5.5.0/dist/echarts.min.js"></script>
+  <!-- 对话内容不可信：Markdown 渲染后必须经 DOMPurify 过滤 -->
+  <script src="https://unpkg.com/marked@12.0.2/marked.min.js"></script>
+  <script src="https://unpkg.com/dompurify@3.2.4/dist/purify.min.js"></script>
+  <script src="https://unpkg.com/@highlightjs/cdn-assets@11.9.0/highlight.min.js"></script>
+</head>
+<body>
+  <!-- 注意：模板直接写在 HTML 里，组件标签不能自闭合（<el-option />），否则浏览器会把后面的兄弟节点吞进去 -->
+  <div id="app" class="shell" v-cloak>
+
+    <!-- 未登录：登录 / 注册 -->
+    <div v-if="auth.ready && !auth.user" class="auth-screen">
+      <div class="card auth-card">
+        <div class="auth-brand">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+            <rect width="32" height="32" rx="8" fill="#161513"></rect>
+            <rect x="6" y="17" width="4.5" height="7" rx="1.5" fill="#f6f5f2" fill-opacity="0.55"></rect>
+            <rect x="13.75" y="12" width="4.5" height="12" rx="1.5" fill="#f6f5f2" fill-opacity="0.9"></rect>
+            <rect x="21.5" y="7" width="4.5" height="17" rx="1.5" fill="#4f8fe6"></rect>
+            <rect x="6" y="26" width="20" height="1.5" rx="0.75" fill="#f6f5f2" fill-opacity="0.28"></rect>
+          </svg>
+          <h1>AI 任务看板</h1>
+        </div>
+        <p class="sub">{{ auth.mode === 'login' ? '登录后查看你的多终端会话账本' : '注册账号，后续上报的会话归入该账号' }}</p>
+        <div v-if="auth.allowRegister" class="segmented">
+          <button type="button" :class="{ active: auth.mode === 'login' }" @click="setAuthMode('login')">登录</button>
+          <button type="button" :class="{ active: auth.mode === 'register' }" @click="setAuthMode('register')">注册</button>
+        </div>
+        <div class="auth-field">
+          <label for="auth-username">账号</label>
+          <el-input id="auth-username" v-model="auth.username" autocomplete="username" placeholder="3-32 位字母、数字、_ . -" @keyup.enter="submitAuth"></el-input>
+        </div>
+        <div class="auth-field">
+          <label for="auth-password">密码</label>
+          <el-input id="auth-password" v-model="auth.password" type="password" show-password
+                    :autocomplete="auth.mode === 'login' ? 'current-password' : 'new-password'" placeholder="至少 6 位" @keyup.enter="submitAuth"></el-input>
+        </div>
+        <div v-if="auth.mode === 'register'" class="auth-field">
+          <label for="auth-password2">确认密码</label>
+          <el-input id="auth-password2" v-model="auth.password2" type="password" show-password autocomplete="new-password" @keyup.enter="submitAuth"></el-input>
+        </div>
+        <div v-if="auth.error" class="auth-error">{{ auth.error }}</div>
+        <el-button type="primary" style="width: 100%; margin-top: 4px" :loading="auth.submitting" @click="submitAuth">{{ auth.mode === 'login' ? '登录' : '注册并登录' }}</el-button>
+        <div class="auth-foot">
+          <template v-if="auth.mode === 'login' && auth.allowRegister">还没有账号？<el-link type="primary" :underline="false" @click="setAuthMode('register')">注册一个</el-link></template>
+          <template v-else-if="auth.mode === 'login'">暂不开放注册，请联系管理员开通账号</template>
+          <template v-else>已有账号？<el-link type="primary" :underline="false" @click="setAuthMode('login')">去登录</el-link></template>
+          <div style="margin-top: 8px">上报脚本使用同一账号：<code>report_client.py --login</code></div>
+        </div>
+      </div>
+    </div>
+
+    <div v-show="auth.user">
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="#161513"></rect>
+          <rect x="6" y="17" width="4.5" height="7" rx="1.5" fill="#f6f5f2" fill-opacity="0.55"></rect>
+          <rect x="13.75" y="12" width="4.5" height="12" rx="1.5" fill="#f6f5f2" fill-opacity="0.9"></rect>
+          <rect x="21.5" y="7" width="4.5" height="17" rx="1.5" fill="#4f8fe6"></rect>
+          <rect x="6" y="26" width="20" height="1.5" rx="0.75" fill="#f6f5f2" fill-opacity="0.28"></rect>
+        </svg>
+        <h1>AI 任务看板</h1>
+        <span v-if="meta.version" class="app-version num">v{{ meta.version }}</span>
+      </div>
+      <div class="toolbar">
+        <div class="toolbar-filters">
+          <div class="segmented" role="group" aria-label="快捷日期范围">
+            <button type="button" v-for="r in ranges" :key="r.key" :class="{ active: activeRange === r.key }" @click="setRange(r.key)">{{ r.label }}</button>
+          </div>
+          <el-date-picker
+            v-model="dateRange"
+            class="date-range-picker"
+            type="daterange"
+            range-separator="–"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            value-format="YYYY-MM-DD"
+            :clearable="true"
+            @change="onDateRangeChange"
+          ></el-date-picker>
+          <button type="button" :class="['btn-ghost', { 'is-loading': loading }]" :disabled="loading" @click="refreshAll">
+            <svg class="ico ico-sm ico-spin" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+              <path d="M21 3v6h-6"></path>
+            </svg>
+            <span>刷新</span>
+          </button>
+        </div>
+        <div class="toolbar-user">
+          <button
+            type="button"
+            :class="['remote-pill', { 'is-online': remote.devices.length > 0 }]"
+            :title="remoteDevicesTooltip"
+            @click="openRemoteNewDialog"
+          >
+            <span class="remote-dot" aria-hidden="true"></span>
+            <span v-if="remote.devices.length" class="remote-pill-desktop-label num">在线设备 {{ remote.devices.length }} · 远程执行</span>
+            <span v-if="remote.devices.length" class="remote-pill-mobile-label num">远程 {{ remote.devices.length }}</span>
+            <span v-else class="remote-pill-desktop-label">远程离线</span>
+            <span v-if="!remote.devices.length" class="remote-pill-mobile-label">离线</span>
+          </button>
+          <span class="user-chip">
+            <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="8" r="4"></circle>
+              <path d="M4 20a8 8 0 0 1 16 0"></path>
+            </svg>
+            <span>{{ auth.user }}</span>
+          </span>
+          <button type="button" class="link-btn" @click="logout">
+            <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+              <polyline points="16 17 21 12 16 7"></polyline>
+              <line x1="21" y1="12" x2="9" y2="12"></line>
+            </svg>
+            <span>退出</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 指标：左 2 张主卡 + 右 2×2 账本摘要格；每次主动发对话算一次使用 -->
+    <section class="kpis" aria-label="核心指标">
+      <div class="card kpi-primary">
+        <div class="kpi-top">
+          <span class="kpi-label">折合费用<small v-if="stats.unpriced_count" class="price-warning" title="未配置价格或历史价格待核，汇总仅含已知费用"> · {{ stats.unpriced_count }} 条待核</small></span>
+          <span class="kpi-range">{{ rangeLabel }}</span>
+        </div>
+        <div class="kpi-value num">${{ stats.cost.toFixed(2) }}</div>
+        <div class="kpi-sub num" :title="stats.usage_count ? `单会话均 $${stats.avg_cost.toFixed(2)}` : ''">
+          均 ${{ avgCostPerUse(stats).toFixed(2) }} / 次<template v-if="stats.cost_per_m_tokens !== null"><span class="kpi-sub-muted"> · </span>{{ costPerMText(stats.cost_per_m_tokens) }} / 百万</template>
+        </div>
+      </div>
+
+      <div class="card kpi-primary">
+        <div class="kpi-top">
+          <span class="kpi-label">总 Tokens</span>
+          <span class="kpi-range num" v-if="stats.rounds || stats.usage_count">均 {{ formatTokens(Math.round(stats.total_tokens / (stats.rounds || stats.usage_count))) }} / 次</span>
+        </div>
+        <div class="kpi-value num">
+          <el-tooltip v-if="stats.total_tokens > 0" placement="top" :show-after="200">
+            <template #content>
+              <div class="tok-tip">
+                <div>输入　 {{ formatInt(stats.input_tokens) }}</div>
+                <div>输出　 {{ formatInt(stats.output_tokens) }}</div>
+                <div>读缓存 {{ formatInt(stats.cache_read_tokens) }}</div>
+                <div>写缓存 {{ formatInt(stats.cache_write_tokens) }}</div>
+                <div><b>合计　 {{ formatInt(stats.total_tokens) }}</b></div>
+              </div>
+            </template>
+            <span style="display: inline-block">{{ formatTokens(stats.total_tokens) }}</span>
+          </el-tooltip>
+          <span v-else>{{ formatTokens(stats.total_tokens) }}</span>
+        </div>
+        <div>
+          <div class="mini-stack" :title="kpiTokenBarTitle">
+            <span v-for="seg in kpiTokenSegments" :key="seg.label" class="mini-stack-seg" :style="{ width: seg.pct + '%', background: seg.color }"></span>
+          </div>
+          <div class="kpi-sub kpi-sub-muted num" style="margin-top: 6px">
+            入 {{ formatTokens(stats.input_tokens) }} · 出 {{ formatTokens(stats.output_tokens) }} · 读 {{ formatTokens(stats.cache_read_tokens) }}
+          </div>
+        </div>
+      </div>
+
+      <div class="card kpi-quad">
+        <div class="kpi-cell">
+          <div class="kpi-cell-head">
+            <span class="kpi-label">使用次数</span>
+          </div>
+          <div class="kpi-cell-value num">{{ formatInt(stats.rounds) }}</div>
+          <div class="kpi-cell-sub num">均 {{ stats.usage_count ? (stats.rounds / stats.usage_count).toFixed(1) : '0.0' }} 次 / 会话</div>
+        </div>
+
+        <div class="kpi-cell">
+          <div class="kpi-cell-head">
+            <span class="kpi-label">会话数</span>
+          </div>
+          <div class="kpi-cell-value num">{{ formatInt(stats.usage_count) }}</div>
+          <div class="kpi-cell-sub">{{ rangeLabel }}</div>
+        </div>
+
+        <div class="kpi-cell">
+          <div class="kpi-cell-head">
+            <span class="kpi-label">缓存命中率</span>
+          </div>
+          <div class="kpi-cell-value num">{{ rateText(stats.cache_hit_rate) }}</div>
+          <div class="kpi-cell-sub num" :title="stats.cache_hit_rate !== null ? `读缓存 ${formatTokens(stats.cache_read_tokens)} / 全部输入 ${formatTokens(promptTokensOf(stats))}` : ''">
+            <template v-if="stats.cache_hit_rate !== null">读 {{ formatTokens(stats.cache_read_tokens) }} / 输 {{ formatTokens(promptTokensOf(stats)) }}</template>
+            <template v-else>—</template>
+          </div>
+        </div>
+
+        <div class="kpi-cell">
+          <div class="kpi-cell-head">
+            <span class="kpi-label">加权均分</span>
+          </div>
+          <div class="kpi-cell-value num">{{ scoreText(stats.avg_score) }}<small v-if="stats.avg_score !== null">/ 10</small></div>
+          <div
+            class="kpi-cell-sub num"
+            :title="scoreSummaryTooltip(stats)"
+          >
+            已评 {{ stats.rated_count }}/{{ stats.usage_count }}<template v-if="stats.rated_count"> · 人工 {{ stats.manual_rated_count || 0 }} / AI {{ stats.auto_rated_count || 0 }}</template>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 汇总报表（PC 默认展开，手机默认折叠） -->
+    <section class="card report-card">
+      <div :class="['section-head', { 'is-collapsed': !reportExpanded }]">
+        <div class="section-title-row">
+          <h2 id="report-table-title">
+            <button
+              type="button"
+              class="report-toggle"
+              :aria-expanded="reportExpanded"
+              aria-controls="report-table-panel"
+              @click="toggleReportExpanded"
+            >
+              <svg :class="['ico', 'ico-sm', 'report-chevron', { 'is-open': reportExpanded }]" viewBox="0 0 24 24" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+              <span>汇总报表</span>
+            </button>
+          </h2>
+          <span v-if="!reportExpanded && reportBriefText" class="report-brief num">{{ reportBriefText }}</span>
+          <span v-if="activeFilterTag" class="filter-pill">
+            <span>{{ activeFilterTag.label }}：</span>
+            <strong>{{ activeFilterTag.value }}</strong>
+            <button type="button" class="pill-close" @click.stop="clearActiveFilter" :aria-label="`取消筛选${activeFilterTag.label}`" title="取消筛选">
+              <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </span>
+        </div>
+        <div v-if="reportExpanded" class="section-tools">
+          <div class="segmented segmented-sm" role="group" aria-label="汇总分组维度">
+            <button type="button" v-for="g in groups" :key="g.value" :class="{ active: report.group_by === g.value }" @click="setGroup(g.value)">{{ g.label }}</button>
+          </div>
+          <button type="button" class="link-btn" @click="exportReport">
+            <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>导出报表</span>
+          </button>
+        </div>
+        <button type="button" class="link-btn report-collapse-btn" @click="toggleReportExpanded">{{ reportExpanded ? '收起' : '展开' }}</button>
+      </div>
+      <div v-show="reportExpanded" id="report-table-panel">
+      <div v-if="!isMobile" class="table-region" role="region" aria-labelledby="report-table-title" tabindex="0">
+        <el-table
+          ref="reportTableRef"
+          :key="report.group_by"
+          :data="report.rows"
+          v-loading="reportLoading"
+          show-summary
+          :summary-method="reportSummary"
+          style="width: 100%"
+          :row-class-name="reportRowClass"
+          @row-click="drillDown"
+        >
+          <template #empty>
+            <div class="empty-state">当前范围没有数据</div>
+          </template>
+          <el-table-column :label="groupLabel" min-width="196">
+            <template #default="{ row }">
+              <span v-if="report.group_by === 'model'" class="model-tag">
+                <span class="dot" :style="{ background: modelColor(row.key) }"></span>
+                <span>{{ row.key }}</span>
+                <span v-if="isModelRowSelected(row)" class="selected-tag">已选</span>
+              </span>
+              <span v-else-if="report.group_by === 'source'" class="model-tag">
+                <span class="dot" :style="{ background: SOURCE_COLOR[row.key] }"></span>
+                <span>{{ sourceLabel(row.key) }}</span>
+                <span v-if="filters.source === row.key" class="selected-tag">已选</span>
+              </span>
+              <span v-else class="num">
+                {{ row.key }}
+                <span v-if="(report.group_by === 'device' && filters.device_name === row.key) || (report.group_by === 'date' && isRowDateSelected(row.key))" class="selected-tag">已选</span>
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="report.group_by === 'model'" label="工具" min-width="104" align="left">
+            <template #default="{ row }"><span class="muted">{{ sourceLabel(row.source) }}</span></template>
+          </el-table-column>
+          <el-table-column prop="rounds" label="使用次数" min-width="92" align="right" sortable>
+            <template #default="{ row }"><span class="num">{{ formatInt(row.rounds) }}</span></template>
+          </el-table-column>
+          <el-table-column prop="usage_count" label="会话数" min-width="84" align="right" sortable>
+            <template #default="{ row }"><span class="num">{{ formatInt(row.usage_count) }}</span></template>
+          </el-table-column>
+          <el-table-column prop="total_tokens" label="Tokens" min-width="92" align="right" sortable>
+            <template #default="{ row }">
+              <el-tooltip v-if="row.total_tokens > 0" placement="top" :show-after="200">
+                <template #content>
+                  <div class="tok-tip">
+                    <div>输入　 {{ formatInt(row.input_tokens) }}</div>
+                    <div>输出　 {{ formatInt(row.output_tokens) }}</div>
+                    <div>读缓存 {{ formatInt(row.cache_read_tokens) }}</div>
+                    <div>写缓存 {{ formatInt(row.cache_write_tokens) }}</div>
+                    <div><b>合计　 {{ formatInt(row.total_tokens) }}</b></div>
+                  </div>
+                </template>
+                <span class="num">{{ formatTokens(row.total_tokens) }}</span>
+              </el-tooltip>
+              <span v-else class="num">{{ formatTokens(row.total_tokens) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="cache_hit_rate" label="缓存命中率" min-width="108" align="right" sortable :sort-method="byCacheHitRate">
+            <template #default="{ row }">
+              <el-tooltip v-if="row.cache_hit_rate !== null && row.cache_hit_rate !== undefined" placement="top" :show-after="200">
+                <template #content>
+                  <div class="tok-tip">
+                    <div>读缓存　 {{ formatInt(row.cache_read_tokens) }}</div>
+                    <div>全部输入 {{ formatInt(promptTokensOf(row)) }}</div>
+                    <div><b>命中率　 {{ rateText(row.cache_hit_rate) }}</b></div>
+                  </div>
+                </template>
+                <span class="num">{{ rateText(row.cache_hit_rate) }}</span>
+              </el-tooltip>
+              <span v-else class="num muted">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="cost" label="折合费用" min-width="96" align="right" sortable>
+            <template #default="{ row }"><span class="num">${{ row.cost.toFixed(2) }}</span><span v-if="row.unpriced_count" class="price-warning" :title="`${row.unpriced_count} 条价格待核`"> *</span></template>
+          </el-table-column>
+          <el-table-column prop="avg_cost" label="平均每次" min-width="96" align="right" sortable :sort-method="byAvgCostPerUse">
+            <template #default="{ row }">
+              <el-tooltip placement="top" :show-after="200" :content="`单次对话均 $${avgCostPerUse(row).toFixed(2)} · 单会话均 $${row.avg_cost.toFixed(2)}`">
+                <span class="num">${{ avgCostPerUse(row).toFixed(2) }}</span>
+              </el-tooltip>
+            </template>
+          </el-table-column>
+          <el-table-column prop="cost_per_m_tokens" label="每百万 Token" min-width="120" align="right" sortable :sort-method="byCostPerM">
+            <template #default="{ row }">
+              <el-tooltip v-if="row.cost_per_m_tokens !== null && row.cost_per_m_tokens !== undefined" placement="top" :show-after="200">
+                <template #content>
+                  <div class="tok-tip">
+                    <div>折合费用 ${{ row.cost.toFixed(2) }}</div>
+                    <div>总 Tokens {{ formatInt(row.total_tokens) }}</div>
+                    <div><b>每百万耗费 {{ costPerMText(row.cost_per_m_tokens) }}</b></div>
+                  </div>
+                </template>
+                <span class="num">{{ costPerMText(row.cost_per_m_tokens) }}</span>
+              </el-tooltip>
+              <span v-else class="num muted">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="avg_score" label="加权均分" min-width="116" align="right" sortable :sort-method="byScore">
+            <template #default="{ row }">
+              <el-tooltip placement="top" :show-after="200" :content="scoreSummaryTooltip(row)">
+                <span class="score">
+                  <span v-if="row.avg_score !== null && row.avg_score !== undefined" class="meter"><i :style="{ width: row.avg_score * 10 + '%' }"></i></span>
+                  <span class="num">{{ scoreText(row.avg_score) }}</span>
+                </span>
+              </el-tooltip>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+      <div v-else class="report-mobile-list" v-loading="reportLoading">
+        <div v-if="!report.rows.length" class="empty-state">当前范围没有数据</div>
+        <template v-else>
+          <button
+            type="button"
+            v-for="row in report.rows"
+            :key="`${report.group_by}-${row.key}-${row.source || ''}`"
+            :class="['report-mobile-row', reportRowClass({ row })]"
+            @click="drillDown(row)"
+          >
+            <div class="report-mobile-top">
+              <span class="report-mobile-name">
+                <span v-if="report.group_by === 'model'" class="dot" :style="{ background: modelColor(row.key) }"></span>
+                <span v-else-if="report.group_by === 'source'" class="dot" :style="{ background: SOURCE_COLOR[row.key] }"></span>
+                <span :class="{ num: report.group_by === 'date' }">{{ report.group_by === 'source' ? sourceLabel(row.key) : row.key }}</span>
+                <span v-if="report.group_by === 'model'" class="muted" style="font-weight: 400; font-size: 12px">{{ sourceLabel(row.source) }}</span>
+                <span v-if="reportRowClass({ row })" class="selected-tag">已选</span>
+              </span>
+              <span class="report-mobile-cost num">${{ row.cost.toFixed(2) }}{{ row.unpriced_count ? ' *' : '' }}</span>
+            </div>
+            <div class="report-mobile-meta num">
+              <span>{{ formatInt(row.rounds) }} 次</span>
+              <span>{{ formatInt(row.usage_count) }} 会话</span>
+              <span>{{ formatTokens(row.total_tokens) }}</span>
+              <span v-if="row.cache_hit_rate !== null && row.cache_hit_rate !== undefined">命中 {{ rateText(row.cache_hit_rate) }}</span>
+              <span>均 ${{ avgCostPerUse(row).toFixed(2) }}</span>
+              <span v-if="row.avg_score !== null && row.avg_score !== undefined">{{ scoreText(row.avg_score) }} 分</span>
+            </div>
+          </button>
+          <div class="report-mobile-total num">
+            <span><strong>合计</strong> · {{ formatInt(report.total.rounds) }} 次 · {{ formatInt(report.total.usage_count) }} 会话 · {{ formatTokens(report.total.total_tokens) }}</span>
+            <strong>${{ report.total.cost.toFixed(2) }}{{ report.total.unpriced_count ? ' *' : '' }}</strong>
+          </div>
+        </template>
+      </div>
+      </div>
+    </section>
+
+    <!-- 统计分析区：PC 保持全部展开；手机端（<=768px）统一默认折叠，直达任务列表 -->
+    <section class="analytics" aria-label="趋势与结构分析">
+      <div v-if="isCompact" :class="['card', 'analytics-toggle-card', { 'is-expanded': analyticsExpanded }]">
+        <div class="section-title-row">
+          <h2 id="analytics-toggle-title" style="margin: 0; font-size: 15px; font-weight: 500; line-height: 1.3">
+            <button
+              type="button"
+              class="report-toggle"
+              :aria-expanded="analyticsExpanded"
+              aria-controls="analytics-panels"
+              @click="toggleAnalyticsExpanded"
+            >
+              <svg :class="['ico', 'ico-sm', 'report-chevron', { 'is-open': analyticsExpanded }]" viewBox="0 0 24 24" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+              <span>趋势与统计图表</span>
+            </button>
+          </h2>
+          <span v-if="!analyticsExpanded && analyticsBriefText" class="report-brief num">{{ analyticsBriefText }}</span>
+        </div>
+        <button type="button" class="link-btn report-collapse-btn" @click="toggleAnalyticsExpanded">{{ analyticsExpanded ? '收起' : '展开' }}</button>
+      </div>
+      <div v-show="!isCompact || analyticsExpanded" id="analytics-panels">
+      <div class="analytics-hero">
+        <div class="card panel">
+          <div class="panel-head">
+            <div class="panel-title-wrap">
+              <h3>每日趋势</h3>
+              <span class="panel-meta num">{{ trendSummaryText }}</span>
+            </div>
+            <div class="segmented segmented-sm" role="group" aria-label="趋势指标切换">
+              <button type="button" :class="{ active: trendMetric === 'cost' }" @click="setTrendMetric('cost')">折合费用</button>
+              <button type="button" :class="{ active: trendMetric === 'usage' }" @click="setTrendMetric('usage')">使用次数</button>
+              <button type="button" :class="{ active: trendMetric === 'tokens' }" @click="setTrendMetric('tokens')">Tokens</button>
+            </div>
+          </div>
+          <div ref="trendChartEl" class="chart-main"></div>
+        </div>
+
+        <div class="card panel">
+          <div class="panel-head">
+            <div class="panel-title-wrap">
+              <h3>使用日历</h3>
+              <span class="panel-meta">近 13 周 · 按费用</span>
+            </div>
+            <span v-if="calendarStats.activeDays" class="panel-meta num">活跃 {{ calendarStats.activeDays }} 天 · 峰值 ${{ calendarStats.peakCost.toFixed(2) }}</span>
+          </div>
+          <div ref="calendarChartEl" class="chart-cal"></div>
+          <div class="cal-legend">
+            <span>少</span>
+            <span class="cal-swatches" aria-hidden="true">
+              <i style="background: #f0efe9"></i>
+              <i v-for="c in SEQ_BLUE" :key="c" :style="{ background: c }"></i>
+            </span>
+            <span>多</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="analytics-row">
+        <!-- 卡 1：工具占比 + 单会话费用分布 -->
+        <div class="card panel">
+          <div class="panel-head">
+            <h3>结构分布</h3>
+            <span class="panel-meta">点击可筛选</span>
+          </div>
+
+          <div class="dist-block">
+            <div class="dist-head">
+              <span class="dist-title">工具占比</span>
+              <span class="panel-meta num">{{ formatInt(sourceShareTotal) }} 次</span>
+            </div>
+            <div v-show="sourceShareItems.length" class="dist-body">
+              <div ref="sourceShareChartEl" class="dist-pie" aria-hidden="true"></div>
+              <div class="dist-list">
+                <button
+                  type="button"
+                  v-for="(it, idx) in sourceShareItems"
+                  :key="it.key"
+                  :class="['dist-item', { 'is-active': filters.source === it.key }]"
+                  :aria-pressed="filters.source === it.key"
+                  @mouseenter="highlightPie('sourceShare', idx)"
+                  @mouseleave="downplayPie('sourceShare', idx)"
+                  @click="setSource(filters.source === it.key ? '' : it.key)"
+                >
+                  <span class="dist-item-name">
+                    <span class="dot" :style="{ background: it.color }"></span>
+                    <span>{{ it.name }}</span>
+                  </span>
+                  <span class="dist-item-val num">
+                    <span>{{ formatInt(it.value) }} 次</span>
+                    <span class="dist-item-sub">{{ it.pctText }}</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+            <div v-if="!sourceShareItems.length" class="panel-meta" style="padding: 12px 0">暂无数据</div>
+          </div>
+
+          <div class="dist-block">
+            <div class="dist-head">
+              <span class="dist-title">单会话费用分布</span>
+              <span class="panel-meta num">{{ formatInt(costDistTotal) }} 会话</span>
+            </div>
+            <div v-show="costDistItems.length" class="dist-body">
+              <div ref="costDistChartEl" class="dist-pie" aria-hidden="true"></div>
+              <div class="dist-list">
+                <button
+                  type="button"
+                  v-for="(it, idx) in costDistItems"
+                  :key="it.key || it.name"
+                  :class="['dist-item', { 'is-active': it.key && filters.cost_range === it.key }]"
+                  :aria-pressed="Boolean(it.key && filters.cost_range === it.key)"
+                  @mouseenter="highlightPie('costDist', idx)"
+                  @mouseleave="downplayPie('costDist', idx)"
+                  @click="toggleCostRangeFilter(it.key)"
+                >
+                  <span class="dist-item-name">
+                    <span class="dot" :style="{ background: it.color }"></span>
+                    <span class="num">{{ it.name }}</span>
+                  </span>
+                  <span class="dist-item-val num">
+                    <span>{{ formatInt(it.value) }} 会话</span>
+                    <span class="dist-item-sub">{{ it.pctText }} · ${{ it.cost.toFixed(2) }}</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+            <div v-if="!costDistItems.length" class="panel-meta" style="padding: 12px 0">暂无数据</div>
+          </div>
+        </div>
+
+        <!-- 卡 2：各模型消耗排行（费用 / 次数切换，无彩虹柱） -->
+        <div class="card panel">
+          <div class="panel-head">
+            <h3>各模型消耗</h3>
+            <div class="segmented segmented-sm" role="group" aria-label="模型排行维度">
+              <button type="button" :class="{ active: modelRankMetric === 'cost' }" @click="modelRankMetric = 'cost'">按费用</button>
+              <button type="button" :class="{ active: modelRankMetric === 'usage' }" @click="modelRankMetric = 'usage'">按次数</button>
+            </div>
+          </div>
+          <template v-if="visibleRankedModels.length">
+            <div class="rank-list">
+              <el-tooltip v-for="(m, idx) in visibleRankedModels" :key="m.key" placement="top" :show-after="200">
+                <template #content>
+                  <div class="tok-tip">
+                    <div><b>{{ m.key }}</b></div>
+                    <div>{{ formatInt(m.rounds) }} 次（{{ formatInt(m.usage_count) }} 会话） · ${{ m.cost.toFixed(2) }} · 均 ${{ avgCostPerUse(m).toFixed(2) }} / 次</div>
+                    <div v-if="m.cache_hit_rate !== null || m.cost_per_m_tokens !== null">
+                      <template v-if="m.cache_hit_rate !== null">命中率 {{ rateText(m.cache_hit_rate) }}</template>
+                      <template v-if="m.cache_hit_rate !== null && m.cost_per_m_tokens !== null"> · </template>
+                      <template v-if="m.cost_per_m_tokens !== null">{{ costPerMText(m.cost_per_m_tokens) }} / 百万</template>
+                    </div>
+                    <div v-for="s in m.sortedSources" :key="s.source" style="opacity: 0.8">
+                      {{ sourceLabel(s.source) }}：{{ formatInt(s.rounds) }} 次（{{ formatInt(s.usage_count) }} 会话） · ${{ s.cost.toFixed(2) }}
+                    </div>
+                  </div>
+                </template>
+                <button
+                  type="button"
+                  :class="['rank-row', { 'is-active': filters.model_name === m.key }]"
+                  :aria-pressed="filters.model_name === m.key"
+                  @click="toggleModelFilter(m.key)"
+                >
+                  <div class="rank-top">
+                    <span class="rank-name">
+                      <span class="dot" :style="{ background: modelColor(m.key) }"></span>
+                      <span class="rank-name-text">{{ m.key }}</span>
+                    </span>
+                    <span class="rank-val num">
+                      <template v-if="modelRankMetric === 'cost'">
+                        <span class="rank-main">${{ m.cost.toFixed(2) }}</span>
+                        <span class="rank-aux">{{ formatInt(m.rounds) }} 次 · {{ m.costPct }}</span>
+                      </template>
+                      <template v-else>
+                        <span class="rank-main">{{ formatInt(m.rounds) }} 次</span>
+                        <span class="rank-aux">${{ m.cost.toFixed(2) }} · {{ m.usagePct }}</span>
+                      </template>
+                    </span>
+                  </div>
+                  <div class="rank-track">
+                    <div
+                      :class="['rank-fill', { 'is-lead': idx === 0 || filters.model_name === m.key }]"
+                      :style="{ width: (modelRankMetric === 'cost' ? m.costBar : m.usageBar) + '%' }"
+                    ></div>
+                  </div>
+                </button>
+              </el-tooltip>
+            </div>
+            <button v-if="rankedModels.length > 6" type="button" class="rank-more" @click="showAllModels = !showAllModels">
+              {{ showAllModels ? '收起' : `查看全部 ${rankedModels.length} 个模型` }}
+            </button>
+          </template>
+          <div v-else class="panel-empty">暂无模型消耗数据</div>
+        </div>
+
+        <!-- 卡 3：各模型加权平均评分 -->
+        <div class="card panel">
+          <div class="panel-head">
+            <h3>各模型加权评分</h3>
+            <div class="segmented segmented-sm" role="group" aria-label="模型评分口径">
+              <button type="button" :class="{ active: modelScoreScope === 'all' }" @click="modelScoreScope = 'all'">全部</button>
+              <button type="button" :class="{ active: modelScoreScope === 'non_light' }" @click="modelScoreScope = 'non_light'" title="排除权重 0.25× 的极轻单轮/探针任务">非极轻</button>
+            </div>
+          </div>
+          <template v-if="scoredModels.length">
+            <div class="rank-list">
+              <el-tooltip
+                v-for="m in scoredModels"
+                :key="m.key"
+                placement="top"
+                :show-after="200"
+                :content="`${m.key} · ${modelScoreScope === 'non_light' ? '非极轻加权' : '加权'} ${m.display_score.toFixed(2)} 分（简单均分 ${m.display_simple_avg !== null ? m.display_simple_avg.toFixed(2) : '—'}）· 已评 ${m.display_rated_count} 条${modelScoreScope === 'all' ? `/${m.usage_count}（人工 ${m.manual_rated_count || 0} / AI ${m.auto_rated_count || 0}，极轻 ${m.light_rated_count} 条/${m.light_rated_pct}%）` : `（排除极轻 ${m.light_rated_count} 条）`}${m.display_rated_count < 5 ? ' · 样本较少' : ''}`"
+              >
+                <button
+                  type="button"
+                  :class="['rank-row', { 'is-active': filters.model_name === m.key }]"
+                  :aria-pressed="filters.model_name === m.key"
+                  @click="toggleModelFilter(m.key)"
+                >
+                  <div class="rank-top">
+                    <span class="rank-name">
+                      <span class="dot" :style="{ background: modelColor(m.key) }"></span>
+                      <span class="rank-name-text">{{ m.key }}</span>
+                    </span>
+                    <span class="rank-val num">
+                      <span class="rank-main">{{ m.display_score.toFixed(2) }}</span>
+                      <span class="rank-aux">{{ m.display_rated_count }} 评<template v-if="m.score_aux_hint"> · {{ m.score_aux_hint }}</template></span>
+                    </span>
+                  </div>
+                  <div class="rank-track">
+                    <div
+                      :class="['rank-fill', scoreFillClass(m.display_score)]"
+                      :style="{ width: Math.min(100, m.display_score * 10) + '%' }"
+                    ></div>
+                  </div>
+                </button>
+              </el-tooltip>
+            </div>
+          </template>
+          <div v-else class="panel-empty">{{ modelScoreScope === 'non_light' ? '当前范围暂无非极轻评分记录' : '还没有评分记录' }}</div>
+        </div>
+      </div>
+      </div>
+    </section>
+
+    <!-- 任务明细 -->
+    <section class="card table-card">
+      <h2 id="task-table-title" class="sr-only">任务明细</h2>
+      <div class="filters">
+        <el-input
+          v-model="filters.keyword"
+          class="filter-search"
+          placeholder="搜索任务、提问或会话 ID"
+          clearable
+          @input="onKeywordInput"
+          @keyup.enter="onFilterChange"
+          @clear="onFilterChange"
+        ></el-input>
+        <el-select v-model="filters.source" class="filter-source" placeholder="全部工具" clearable value-on-clear="" @change="setSource">
+          <el-option v-for="s in sourceOptions" :key="s.value" :label="s.label" :value="s.value">
+            <span class="model-tag"><span class="dot" :style="{ background: SOURCE_COLOR[s.value] }"></span>{{ s.label }}</span>
+          </el-option>
+        </el-select>
+        <el-select v-model="filters.model_name" class="filter-model" placeholder="全部模型" clearable @change="onFilterChange">
+          <el-option v-for="m in modelOptions" :key="m" :label="m" :value="m">
+            <span class="model-tag"><span class="dot" :style="{ background: modelColor(m) }"></span>{{ m }}</span>
+          </el-option>
+        </el-select>
+        <el-select v-model="filters.device_name" class="filter-device" placeholder="全部设备" clearable @change="onFilterChange">
+          <el-option v-for="d in meta.devices" :key="d" :label="d" :value="d"></el-option>
+        </el-select>
+        <el-select v-model="filters.cost_range" class="filter-cost" placeholder="全部费用" clearable value-on-clear="" @change="onFilterChange">
+          <el-option v-for="c in costRangeOptions" :key="c.value" :label="c.label" :value="c.value">
+            <span class="model-tag"><span class="dot" :style="{ background: c.color }"></span>{{ c.label }}</span>
+          </el-option>
+        </el-select>
+        <el-select v-model="filters.rating" class="filter-rating" placeholder="全部档位" clearable @change="onFilterChange">
+          <el-option label="好 (≥7.5)" value="好"></el-option>
+          <el-option label="中 (4.5–7.4)" value="中"></el-option>
+          <el-option label="差 (<4.5)" value="差"></el-option>
+          <el-option label="未评价" value="未评价"></el-option>
+        </el-select>
+        <el-select v-model="filters.score_source" class="filter-score-source" placeholder="评分来源" clearable @change="onFilterChange">
+          <el-option label="人工评分" value="manual"></el-option>
+          <el-option label="AI 评分" value="auto"></el-option>
+          <el-option label="已跳过（敏感/隐私）" value="skipped"></el-option>
+          <el-option label="未评分" value="unscored"></el-option>
+          <el-option label="含返工 / 待复核" value="followup"></el-option>
+        </el-select>
+        <button type="button" :class="['fav-filter-btn', { active: filters.favorited }]" @click="toggleFavoritedFilter">
+          <svg :class="['ico', 'ico-sm', { 'ico-star-fill': filters.favorited }]" viewBox="0 0 24 24" aria-hidden="true">
+            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+          </svg>
+          <span>只看收藏</span>
+        </button>
+        <button
+          type="button"
+          :class="['running-filter-btn', { active: filters.status === 'running', 'has-running': runningCount > 0 }]"
+          @click="toggleRunningFilter"
+        >
+          <span v-if="runningCount > 0" class="running-dot" aria-hidden="true"></span>
+          <span>进行中</span>
+          <span v-if="runningCount > 0" class="running-count-pill num">{{ runningCount }}</span>
+        </button>
+        <span class="spacer"></span>
+        <div class="filter-actions">
+          <button
+            type="button"
+            class="ai-batch-btn"
+            :disabled="!meta.ai_score_enabled"
+            :title="meta.ai_score_enabled ? `手动触发 ${meta.ai_score_model || 'Decision 2'} 对当前筛选范围批量打分` : '服务端尚未配置 GEMINI_API_KEY'"
+            @click="openBatchScoreDialog"
+          >
+            <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+            </svg>
+            <span>批量 AI 打分</span>
+          </button>
+          <button type="button" class="link-btn" @click="resetFilters">重置筛选</button>
+          <button type="button" class="link-btn" @click="exportCSV">
+            <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>导出当前页</span>
+          </button>
+        </div>
+      </div>
+
+      <div v-if="!isMobile" class="table-region" role="region" aria-labelledby="task-table-title" tabindex="0">
+        <el-table
+          :data="tasks"
+          v-loading="loading"
+          style="width: 100%"
+          :row-class-name="taskRowClass"
+          :default-sort="{ prop: 'sort_time', order: 'descending' }"
+          @sort-change="handleSortChange"
+          @row-click="openChatDrawer"
+        >
+          <template #empty>
+            <div class="empty-state">当前范围没有任务</div>
+          </template>
+
+          <el-table-column label="任务" min-width="300">
+            <template #default="{ row }">
+              <div class="task-title">
+                <span v-if="row.status === 'running'" class="running-badge num">
+                  <span class="running-dot" aria-hidden="true"></span>
+                  <span>进行中<template v-if="runningElapsed(row.running_since)"> · {{ runningElapsed(row.running_since) }}</template></span>
+                </span>
+                <svg v-if="row.is_favorited" class="ico ico-sm ico-star-fill fav-star-ico" viewBox="0 0 24 24" aria-label="已收藏">
+                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+                </svg><svg v-if="row.notify_on_complete" class="ico ico-sm notify-ico-badge" viewBox="0 0 24 24" aria-label="已开启完成通知"><title>已开启完成后 Bark 通知</title>
+                  <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+                  <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+                </svg>{{ row.task_name }}
+              </div>
+              <div class="task-meta">
+                <span class="model-tag"><span class="dot" :style="{ background: modelColor(row.model_name) }"></span>{{ row.model_name }}<span v-if="row.reasoning_effort" class="model-effort-tag" :title="`最后调用：${row.last_model || row.model_name} (${row.reasoning_effort})`">{{ row.reasoning_effort }}</span></span>
+                <span>{{ sourceLabel(row.source) }}</span>
+                <span v-if="row.device_name">{{ row.device_name }}</span>
+                <span class="num">{{ row.short_id || row.session_id.slice(0, 8) }}</span>
+                <el-tooltip v-if="row.comment" :content="row.comment" placement="top" :show-after="200">
+                  <span class="note-badge">备注</span>
+                </el-tooltip>
+              </div>
+            </template>
+          </el-table-column>
+
+          <el-table-column prop="sort_time" label="时间" width="136" align="center" sortable="custom">
+            <template #default="{ row }">
+              <div class="num">{{ row.task_date.slice(5) }}</div>
+              <div class="num muted">{{ row.start_time }}–{{ row.status === 'running' ? '进行中' : row.end_time }}</div>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="提问" min-width="240">
+            <template #default="{ row }">
+              <div class="question">{{ firstQuestion(row.questions) }}</div>
+            </template>
+          </el-table-column>
+
+          <el-table-column prop="rounds" label="轮次" width="84" align="right" sortable="custom">
+            <template #default="{ row }"><span class="num">{{ formatInt(row.rounds) }}</span></template>
+          </el-table-column>
+
+          <el-table-column prop="total_tokens" label="Tokens" width="108" align="right" sortable="custom">
+            <template #default="{ row }">
+              <span v-if="row.status === 'running' && !row.total_tokens" class="num muted">—</span>
+              <el-tooltip v-else placement="top" :show-after="200">
+                <template #content>
+                  <div class="tok-tip">
+                    <div>输入　 {{ formatInt(row.input_tokens) }}</div>
+                    <div>输出　 {{ formatInt(row.output_tokens) }}</div>
+                    <div>读缓存 {{ formatInt(row.cache_read_tokens) }}</div>
+                    <div>写缓存 {{ formatInt(row.cache_write_tokens) }}</div>
+                    <div><b>合计　 {{ formatInt(row.total_tokens) }}</b></div>
+                  </div>
+                </template>
+                <span class="num">{{ formatTokens(row.total_tokens) }}</span>
+              </el-tooltip>
+            </template>
+          </el-table-column>
+
+          <el-table-column prop="cache_hit_rate" label="缓存命中率" width="116" align="right" sortable="custom">
+            <template #default="{ row }">
+              <el-tooltip v-if="cacheHitRate(row) !== null" placement="top" :show-after="200">
+                <template #content>
+                  <div class="tok-tip">
+                    <div>读缓存　 {{ formatInt(row.cache_read_tokens) }}</div>
+                    <div>全部输入 {{ formatInt((row.input_tokens || 0) + (row.cache_read_tokens || 0) + (row.cache_write_tokens || 0)) }}</div>
+                    <div><b>命中率　 {{ cacheHitRateText(row) }}</b></div>
+                  </div>
+                </template>
+                <span class="num">{{ cacheHitRateText(row) }}</span>
+              </el-tooltip>
+              <span v-else class="num muted">—</span>
+            </template>
+          </el-table-column>
+
+          <el-table-column prop="cost" label="费用" width="108" align="right" sortable="custom">
+            <template #default="{ row }">
+              <span v-if="row.status === 'running' && !row.total_tokens" class="num muted">—</span>
+              <span v-else-if="priceLabel(row)" class="price-warning" :title="`${priceLabel(row)} · 已知费用 ${row.cost_str}`">{{ row.pricing_missing && row.cost > 0 ? `${row.cost_str}*` : priceLabel(row) }}</span>
+              <span v-else :class="['num', 'cost-pill', costClass(row.cost)]">{{ row.cost_str }}</span>
+            </template>
+          </el-table-column>
+
+          <el-table-column prop="score" label="评分" width="144" align="center" sortable="custom">
+            <template #default="{ row }">
+              <div @click.stop>
+                <el-popover trigger="click" :width="284" placement="left" @show="initScoreDraft(row)">
+                  <template #reference>
+                    <button
+                      type="button"
+                      :class="['score-trigger', row.score_source === 'skipped' ? 'is-skipped' : scoreBadgeClass(row.score)]"
+                      :title="taskScoreTitle(row)"
+                    >
+                      <template v-if="row.score !== null && row.score !== undefined">
+                        <span class="score-trigger-val">{{ formatTaskScore(row.score) }}</span>
+                        <span :class="['score-src-tag', row.score_source === 'manual' ? 'is-manual' : 'is-auto']">
+                          {{ row.score_source === 'manual' ? '人工' : 'AI' }}
+                        </span>
+                        <span v-if="row.needs_review" class="score-warn-dot" title="疑似有后续返工修复，建议复核"></span>
+                        <span v-else-if="row.score_source === 'auto' && row.penalty_score > 0" class="score-penalty-mini">-{{ Number(row.penalty_score).toFixed(1) }}</span>
+                      </template>
+                      <template v-else-if="row.score_source === 'skipped'">
+                        <span>已跳过</span>
+                      </template>
+                      <template v-else>
+                        <span>未评分</span>
+                        <span v-if="row.penalty_score > 0" class="score-warn-dot" title="检测到后续返工关联"></span>
+                      </template>
+                    </button>
+                  </template>
+                  <div class="score-pop">
+                    <div class="score-pop-head">
+                      <div :class="['score-pop-val', scoreBadgeClass(getScoreDraft(row))]">
+                        <span class="score-pop-num">{{ formatTaskScore(getScoreDraft(row)) }}</span>
+                        <span class="score-pop-tier">分 · {{ scoreTierLabel(getScoreDraft(row)) }}</span>
+                      </div>
+                      <div class="score-pop-meta">
+                        <span v-if="row.score_source" :class="['score-src-tag', row.score_source === 'manual' ? 'is-manual' : (row.score_source === 'skipped' ? 'is-skipped' : 'is-auto')]">
+                          {{ row.score_source === 'manual' ? '人工锁定' : (row.score_source === 'skipped' ? '敏感已跳过' : 'AI 评分') }}
+                        </span>
+                        <span class="score-weight-pill">权重 {{ row.score_weight }}×</span>
+                      </div>
+                    </div>
+                    <div>
+                      <label :for="`pop-slider-${row.id}`" class="sr-only">人工评分 1 到 10 分</label>
+                      <input
+                        :id="`pop-slider-${row.id}`"
+                        type="range"
+                        min="1"
+                        max="10"
+                        step="1"
+                        class="score-slider"
+                        :value="Math.round(getScoreDraft(row))"
+                        :aria-valuetext="`${Math.round(getScoreDraft(row))} 分，${scoreTierLabel(getScoreDraft(row))}`"
+                        :style="sliderStyle(getScoreDraft(row))"
+                        @input="onScoreDraftInput(row, $event)"
+                        @change="commitManualScore(row, Number($event.target.value))"
+                      >
+                      <div class="score-ticks">
+                        <button
+                          v-for="n in 10"
+                          :key="n"
+                          type="button"
+                          :class="['score-tick', { active: Math.round(getScoreDraft(row)) === n }]"
+                          @click="commitManualScore(row, n)"
+                        >{{ n }}</button>
+                      </div>
+                    </div>
+                    <div v-if="row.score_source === 'skipped' && row.score_meta" class="score-pop-meta" style="color: var(--warn); font-size: 11.5px">
+                      已跳过 AI 打分：{{ row.score_meta.skip_reason || '敏感或隐私内容' }}（可随时手动打分）
+                    </div>
+                    <div v-if="row.score_source === 'auto' && row.score_meta" class="score-pop-meta">
+                      <span v-if="row.score_confidence !== null && row.score_confidence !== undefined" class="num">置信度 {{ Math.round(row.score_confidence * 100) }}%</span>
+                      <span v-if="row.penalty_score > 0" class="num" style="color: var(--bad)">初始 {{ formatTaskScore(row.raw_score) }} − 返工 {{ Number(row.penalty_score).toFixed(1) }}</span>
+                      <div v-if="row.score_meta.signals && row.score_meta.signals.length" class="score-signal-list">
+                        <span v-for="sig in row.score_meta.signals" :key="sig" :class="['score-signal-chip', signalChipClass(sig)]">{{ sig }}</span>
+                      </div>
+                    </div>
+                    <div v-if="row.needs_review" style="font-size: 11px; color: var(--warn)">
+                      后续会话疑似在修复本任务遗留问题，点开详情查看关联。
+                    </div>
+                    <div class="score-pop-foot">
+                      <el-button
+                        size="small"
+                        type="primary"
+                        plain
+                        :loading="Boolean(aiScoringIds[row.id])"
+                        :disabled="!meta.ai_score_enabled || row.score_source === 'manual' || (row.status === 'running' && !row.total_tokens)"
+                        :title="row.score_source === 'manual' ? '人工已锁定，请先撤销打分再由 AI 评分' : '使用 Gemini Decision 2 手动打分'"
+                        @click="runSingleAiScore(row)"
+                      >{{ row.score_source === 'auto' ? 'AI 重评' : 'AI 打分' }}</el-button>
+                      <button
+                        v-if="(row.score !== null && row.score !== undefined) || row.score_source === 'skipped'"
+                        type="button"
+                        class="link-btn"
+                        @click="revokeScore(row)"
+                      >{{ row.score_source === 'skipped' ? '取消跳过' : '撤销打分' }}</button>
+                    </div>
+                  </div>
+                </el-popover>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+      <div v-else class="task-mobile-list" v-loading="loading">
+        <div v-if="!tasks.length" class="empty-state">当前范围没有任务</div>
+        <div
+          v-for="row in tasks"
+          :key="row.id"
+          :class="['task-mobile-card', { 'row-running': row.status === 'running' }]"
+          role="button"
+          tabindex="0"
+          @click="openChatDrawer(row)"
+          @keydown.enter.prevent="openChatDrawer(row)"
+          @keydown.space.prevent="openChatDrawer(row)"
+        >
+          <div class="task-mobile-top">
+            <div class="task-mobile-title">
+              <span v-if="row.status === 'running'" class="running-badge num">
+                <span class="running-dot" aria-hidden="true"></span>
+                <span>进行中<template v-if="runningElapsed(row.running_since)"> · {{ runningElapsed(row.running_since) }}</template></span>
+              </span>
+              <svg v-if="row.is_favorited" class="ico ico-sm ico-star-fill fav-star-ico" viewBox="0 0 24 24" aria-label="已收藏">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+              </svg>{{ row.task_name }}
+            </div>
+            <div class="task-mobile-cost num">
+              <span v-if="row.status === 'running' && !row.total_tokens" class="muted">—</span>
+              <span v-else-if="priceLabel(row)" class="price-warning" :title="`${priceLabel(row)} · 已知费用 ${row.cost_str}`">{{ row.pricing_missing && row.cost > 0 ? `${row.cost_str}*` : priceLabel(row) }}</span>
+              <span v-else :class="['cost-pill', costClass(row.cost)]">{{ row.cost_str }}</span>
+            </div>
+          </div>
+          <div class="task-mobile-meta">
+            <span class="model-tag"><span class="dot" :style="{ background: modelColor(row.model_name) }"></span>{{ row.model_name }}<span v-if="row.reasoning_effort" class="model-effort-tag" :title="`最后调用：${row.last_model || row.model_name} (${row.reasoning_effort})`">{{ row.reasoning_effort }}</span></span>
+            <span>{{ sourceLabel(row.source) }}</span>
+            <span v-if="row.device_name">{{ row.device_name }}</span>
+            <span class="num nowrap">{{ row.task_date.slice(5) }} {{ row.start_time }}–{{ row.status === 'running' ? '进行中' : row.end_time }}</span>
+            <span v-if="row.comment" class="note-badge">备注</span>
+          </div>
+          <div v-if="row.questions" class="task-mobile-q">{{ firstQuestion(row.questions) }}</div>
+          <div class="task-mobile-foot">
+            <div class="task-mobile-stats num">
+              <span>{{ formatInt(row.rounds) }} 轮</span>
+              <span>{{ row.status === 'running' && !row.total_tokens ? '—' : formatTokens(row.total_tokens) }}</span>
+              <span v-if="cacheHitRate(row) !== null">命中 {{ cacheHitRateText(row) }}</span>
+            </div>
+            <div class="task-mobile-foot-right" @click.stop>
+              <button
+                v-if="meta.bark_enabled && (row.status === 'running' || row.notify_on_complete)"
+                type="button"
+                :class="['notify-mobile-btn', { active: row.notify_on_complete }]"
+                :disabled="Boolean(notifyingIds[row.id])"
+                :aria-pressed="Boolean(row.notify_on_complete)"
+                @click="toggleNotifyOnComplete(row)"
+              >
+                <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+                  <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+                </svg>
+                <span>{{ row.notify_on_complete ? '待通知' : '完成通知' }}</span>
+              </button>
+              <el-popover trigger="click" :width="272" placement="top" @show="initScoreDraft(row)">
+                <template #reference>
+                  <button type="button" :class="['score-trigger', row.score_source === 'skipped' ? 'is-skipped' : scoreBadgeClass(row.score)]">
+                    <template v-if="row.score !== null && row.score !== undefined">
+                      <span class="score-trigger-val">{{ formatTaskScore(row.score) }}</span>
+                      <span :class="['score-src-tag', row.score_source === 'manual' ? 'is-manual' : 'is-auto']">
+                        {{ row.score_source === 'manual' ? '人工' : 'AI' }}
+                      </span>
+                      <span v-if="row.needs_review" class="score-warn-dot"></span>
+                    </template>
+                    <template v-else-if="row.score_source === 'skipped'">已跳过</template>
+                    <template v-else>未评分</template>
+                  </button>
+                </template>
+                <div class="score-pop">
+                  <div class="score-pop-head">
+                    <div :class="['score-pop-val', scoreBadgeClass(getScoreDraft(row))]">
+                      <span class="score-pop-num">{{ formatTaskScore(getScoreDraft(row)) }}</span>
+                      <span class="score-pop-tier">分 · {{ scoreTierLabel(getScoreDraft(row)) }}</span>
+                    </div>
+                    <div class="score-pop-meta">
+                      <span v-if="row.score_source" :class="['score-src-tag', row.score_source === 'manual' ? 'is-manual' : (row.score_source === 'skipped' ? 'is-skipped' : 'is-auto')]">
+                        {{ row.score_source === 'manual' ? '人工锁定' : (row.score_source === 'skipped' ? '敏感已跳过' : 'AI 评分') }}
+                      </span>
+                      <span class="score-weight-pill">权重 {{ row.score_weight }}×</span>
+                    </div>
+                  </div>
+                  <div>
+                    <label :for="`mob-slider-${row.id}`" class="sr-only">人工评分 1 到 10 分</label>
+                    <input
+                      :id="`mob-slider-${row.id}`"
+                      type="range"
+                      min="1"
+                      max="10"
+                      step="1"
+                      class="score-slider"
+                      :value="Math.round(getScoreDraft(row))"
+                      :aria-valuetext="`${Math.round(getScoreDraft(row))} 分，${scoreTierLabel(getScoreDraft(row))}`"
+                      :style="sliderStyle(getScoreDraft(row))"
+                      @input="onScoreDraftInput(row, $event)"
+                      @change="commitManualScore(row, Number($event.target.value))"
+                    >
+                    <div class="score-ticks">
+                      <button
+                        v-for="n in 10"
+                        :key="n"
+                        type="button"
+                        :class="['score-tick', { active: Math.round(getScoreDraft(row)) === n }]"
+                        @click="commitManualScore(row, n)"
+                      >{{ n }}</button>
+                    </div>
+                  </div>
+                  <div v-if="row.score_source === 'skipped' && row.score_meta" class="score-pop-meta" style="color: var(--warn); font-size: 11.5px">
+                    已跳过 AI 打分：{{ row.score_meta.skip_reason || '敏感或隐私内容' }}（可随时手动打分）
+                  </div>
+                  <div v-if="row.score_source === 'auto' && row.score_meta" class="score-pop-meta">
+                    <span v-if="row.score_confidence !== null && row.score_confidence !== undefined" class="num">置信度 {{ Math.round(row.score_confidence * 100) }}%</span>
+                    <span v-if="row.penalty_score > 0" class="num" style="color: var(--bad)">初始 {{ formatTaskScore(row.raw_score) }} − 返工 {{ Number(row.penalty_score).toFixed(1) }}</span>
+                    <div v-if="row.score_meta.signals && row.score_meta.signals.length" class="score-signal-list">
+                      <span v-for="sig in row.score_meta.signals" :key="sig" :class="['score-signal-chip', signalChipClass(sig)]">{{ sig }}</span>
+                    </div>
+                  </div>
+                  <div v-if="row.needs_review" style="font-size: 11px; color: var(--warn)">
+                    后续会话疑似在修复本任务遗留问题，点开详情查看关联。
+                  </div>
+                  <div class="score-pop-foot">
+                    <el-button
+                      size="small"
+                      type="primary"
+                      plain
+                      :loading="Boolean(aiScoringIds[row.id])"
+                      :disabled="!meta.ai_score_enabled || row.score_source === 'manual' || (row.status === 'running' && !row.total_tokens)"
+                      @click="runSingleAiScore(row)"
+                    >{{ row.score_source === 'auto' ? 'AI 重评' : 'AI 打分' }}</el-button>
+                    <button v-if="(row.score !== null && row.score !== undefined) || row.score_source === 'skipped'" type="button" class="link-btn" @click="revokeScore(row)">{{ row.score_source === 'skipped' ? '取消跳过' : '撤销打分' }}</button>
+                  </div>
+                </div>
+              </el-popover>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="table-foot">
+        <span class="num">共 {{ formatInt(pagination.total) }} 条</span>
+        <el-pagination
+          v-model:current-page="pagination.page"
+          v-model:page-size="pagination.pageSize"
+          :total="pagination.total"
+          :page-sizes="[20, 50, 100]"
+          :layout="isMobile ? 'prev, pager, next' : 'sizes, prev, pager, next'"
+          small
+          @size-change="fetchTasks"
+          @current-change="fetchTasks"
+        ></el-pagination>
+      </div>
+    </section>
+
+    <!-- 对话抽屉 -->
+    <el-drawer v-model="chatDrawer.visible" :size="drawerSize" :close-on-press-escape="!chatDrawer.renaming && !chatDrawer.editingNote" direction="rtl">
+      <template #header>
+        <div class="drawer-head">
+          <div class="drawer-head-main">
+            <form v-if="chatDrawer.renaming" class="rename-form" @submit.prevent="saveRename">
+              <label for="drawer-rename-input" class="sr-only">会话名称</label>
+              <input
+                id="drawer-rename-input"
+                ref="renameInputEl"
+                v-model="chatDrawer.renameText"
+                class="rename-input"
+                type="text"
+                maxlength="255"
+                :disabled="chatDrawer.savingRename"
+                @keydown="onRenameKeydown"
+              >
+              <el-button size="small" type="primary" native-type="submit" :loading="chatDrawer.savingRename">保存</el-button>
+              <el-button size="small" native-type="button" :disabled="chatDrawer.savingRename" @click="cancelRename">取消</el-button>
+            </form>
+            <div v-else class="drawer-title-row">
+              <span v-if="chatDrawer.task.status === 'running'" class="running-badge num" style="margin-right: 0">
+                <span class="running-dot" aria-hidden="true"></span>
+                <span>进行中<template v-if="runningElapsed(chatDrawer.task.running_since)"> · {{ runningElapsed(chatDrawer.task.running_since) }}</template></span>
+              </span>
+              <div class="drawer-title" @dblclick="startRename">{{ chatDrawer.task.task_name }}</div>
+              <button v-if="chatDrawer.task.id" type="button" class="rename-btn" @click="startRename">
+                <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 20h9"></path>
+                  <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
+                </svg>
+                <span>重命名</span>
+              </button>
+            </div>
+            <div class="drawer-meta">
+              <span class="model-tag"><span class="dot" :style="{ background: modelColor(chatDrawer.task.model_name) }"></span>{{ chatDrawer.task.model_name }}<span v-if="chatDrawer.task.reasoning_effort" class="model-effort-tag" :title="`最后调用：${chatDrawer.task.last_model || chatDrawer.task.model_name} (${chatDrawer.task.reasoning_effort})`">{{ chatDrawer.task.reasoning_effort }}</span></span>
+              <span v-if="chatDrawer.task.source">{{ sourceLabel(chatDrawer.task.source) }}</span>
+              <span v-if="chatDrawer.task.device_name">{{ chatDrawer.task.device_name }}</span>
+              <span class="num sid-wrap">{{ chatDrawer.task.session_id }}</span>
+            </div>
+          </div>
+          <div v-if="chatDrawer.task.id" class="drawer-actions">
+            <span
+              v-if="chatDrawer.task.score !== null && chatDrawer.task.score !== undefined"
+              :class="['score-trigger', scoreBadgeClass(chatDrawer.task.score)]"
+              style="cursor: default"
+            >
+              <span class="score-trigger-val">{{ formatTaskScore(chatDrawer.task.score) }}</span>
+              <span :class="['score-src-tag', chatDrawer.task.score_source === 'manual' ? 'is-manual' : 'is-auto']">
+                {{ chatDrawer.task.score_source === 'manual' ? '人工' : 'AI' }}
+              </span>
+            </span>
+            <span
+              v-else-if="chatDrawer.task.score_source === 'skipped'"
+              class="score-trigger is-skipped"
+              style="cursor: default"
+              :title="taskScoreTitle(chatDrawer.task)"
+            >已跳过</span>
+            <button
+              type="button"
+              :class="['fav-btn', { active: chatDrawer.task.is_favorited }]"
+              :disabled="chatDrawer.favoriting || isDeriveHandoffWaiting"
+              :title="isDeriveHandoffWaiting ? '正在切换至派生 CLI 会话，切换后在新会话中操作' : ''"
+              @click="toggleFavorite(chatDrawer.task)"
+            >
+              <svg :class="['ico', 'ico-sm', { 'ico-star-fill': chatDrawer.task.is_favorited }]" viewBox="0 0 24 24" aria-hidden="true">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+              </svg>
+              <span>{{ chatDrawer.task.is_favorited ? '已收藏' : '收藏' }}</span>
+            </button>
+            <button
+              v-if="meta.bark_enabled"
+              type="button"
+              :class="['notify-btn', { active: chatDrawer.task.notify_on_complete }]"
+              :disabled="Boolean(notifyingIds[chatDrawer.task.id]) || isDeriveHandoffWaiting"
+              :aria-pressed="Boolean(chatDrawer.task.notify_on_complete)"
+              :title="isDeriveHandoffWaiting ? '正在切换至派生 CLI 会话，切换后在新会话中操作' : (chatDrawer.task.notify_on_complete ? '已开启：该会话完成后将推送 Bark 通知，点击关闭' : '默认不通知；开启后该会话完成时推送 Bark')"
+              @click="toggleNotifyOnComplete(chatDrawer.task)"
+            >
+              <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+                <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+              </svg>
+              <span>{{ chatDrawer.task.notify_on_complete ? '已开通知' : '完成通知' }}</span>
+            </button>
+            <span v-if="chatDrawer.task.share_token" class="share-badge num">已分享 · 至 {{ formatShareExpiry(chatDrawer.task.share_expires_at) }}</span>
+            <el-button size="small" :type="chatDrawer.task.share_token ? 'default' : 'primary'" plain :loading="chatDrawer.sharing" @click="shareTask">
+              {{ chatDrawer.task.share_token ? '复制链接' : '分享对话' }}
+            </el-button>
+            <button v-if="chatDrawer.task.share_token" type="button" class="link-btn" :disabled="chatDrawer.sharing" @click="revokeShare">取消分享</button>
+          </div>
+        </div>
+      </template>
+
+      <div v-loading="chatDrawer.loading">
+        <!-- 派生 CLI 切换等待横幅：防止用户在跳转前误点旧会话通知/收藏 -->
+        <div v-if="isDeriveHandoffWaiting" class="derive-handoff-banner" role="status" aria-live="polite">
+          <span class="derive-handoff-text">
+            <span class="derive-spinner" aria-hidden="true"></span>
+            <span>{{ chatDrawer.task.source === 'codex' ? '原会话正被桌面版 Codex 占用，正在自动分叉新会话，建好后将自动切换过去…' : '正在本机创建派生 CLI 新会话，新会话上报后将自动切换过去…' }}</span>
+          </span>
+          <el-button
+            v-if="activeDrawerRemoteRun"
+            size="small"
+            type="danger"
+            plain
+            :loading="drawerContinue.aborting"
+            @click="abortRemoteRun(activeDrawerRemoteRun.id)"
+          >停止生成</el-button>
+        </div>
+
+        <!-- 会话账本摘要卡：4 项关键指标 + Token 构成可视化条 -->
+        <div class="session-summary">
+          <div class="stat-strip">
+            <div>
+              <div class="label">时间</div>
+              <div class="value num stat-time">
+                <span>{{ chatDrawer.task.task_date ? chatDrawer.task.task_date.slice(5) : '' }}</span>
+                <span class="nowrap">{{ chatDrawer.task.start_time }}–{{ chatDrawer.task.status === 'running' ? '进行中' : chatDrawer.task.end_time }}</span>
+              </div>
+            </div>
+            <div>
+              <div class="label">轮次</div>
+              <div class="value num">{{ formatInt(chatDrawer.task.rounds) }}</div>
+            </div>
+            <div>
+              <div class="label">总 Tokens</div>
+              <div class="value num">{{ chatDrawer.task.status === 'running' && !chatDrawer.task.total_tokens ? '—' : formatTokens(chatDrawer.task.total_tokens) }}</div>
+            </div>
+            <div>
+              <div class="label">折合费用</div>
+              <div class="value num">
+                <span v-if="chatDrawer.task.status === 'running' && !chatDrawer.task.total_tokens" class="muted">—</span>
+                <span v-else-if="priceLabel(chatDrawer.task)" class="price-warning" :title="'已知费用 ' + chatDrawer.task.cost_str">{{ priceLabel(chatDrawer.task) }}</span>
+                <span v-else :class="['cost-pill', costClass(chatDrawer.task.cost)]">{{ chatDrawer.task.cost_str }}</span>
+              </div>
+              <div v-if="!(chatDrawer.task.status === 'running' && !chatDrawer.task.total_tokens) && priceLabel(chatDrawer.task)" class="sub num">已知费用 {{ chatDrawer.task.cost_str }}</div>
+              <div v-else-if="!(chatDrawer.task.status === 'running' && !chatDrawer.task.total_tokens) && costPerMOfTask(chatDrawer.task) !== null" class="sub num">均 {{ costPerMText(costPerMOfTask(chatDrawer.task)) }} / 百万</div>
+            </div>
+          </div>
+
+          <div class="token-viz">
+            <div class="token-viz-head">
+              <span class="token-viz-title">Token 构成</span>
+              <span class="token-viz-hit num" title="读缓存 ÷（输入 + 读缓存 + 写缓存）">
+                缓存命中率 <strong>{{ cacheHitRateText(chatDrawer.task) }}</strong>
+                <template v-if="promptTokensOf(chatDrawer.task)">（{{ formatTokens(chatDrawer.task.cache_read_tokens) }} / {{ formatTokens(promptTokensOf(chatDrawer.task)) }}）</template>
+              </span>
+            </div>
+            <div class="token-viz-bar" role="presentation">
+              <span
+                v-for="seg in drawerTokenSegments"
+                :key="seg.label"
+                class="token-viz-seg"
+                :style="{ width: seg.pct + '%', background: seg.color }"
+                :title="`${seg.label}：${seg.title}（${seg.sub}）`"
+              ></span>
+            </div>
+            <div class="token-legend">
+              <div v-for="c in tokenBreakdown" :key="c.label" class="token-legend-item" :title="c.title">
+                <span class="token-legend-key">
+                  <span class="dot" :style="{ background: c.color }"></span>
+                  <span>{{ c.label }}</span>
+                </span>
+                <span class="token-legend-val num">
+                  <strong>{{ c.value }}</strong>
+                  <span>{{ c.sub }}</span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 1–10 人工拖拽评分与 AI 评估卡 -->
+        <div v-if="chatDrawer.task.id" class="drawer-score-card">
+          <div class="drawer-score-head">
+            <div class="drawer-score-title">
+              <span style="font-weight: 500; font-size: 13px">满意度评分</span>
+              <div
+                v-if="(chatDrawer.task.score !== null && chatDrawer.task.score !== undefined) || draggingScoreIds[chatDrawer.task.id]"
+                :class="['score-pop-val', scoreBadgeClass(getScoreDraft(chatDrawer.task))]"
+              >
+                <span class="score-pop-num" style="font-size: 18px">{{ formatTaskScore(getScoreDraft(chatDrawer.task)) }}</span>
+                <span class="score-pop-tier">/ 10 · {{ scoreTierLabel(getScoreDraft(chatDrawer.task)) }}<template v-if="chatDrawer.task.score === null || chatDrawer.task.score === undefined">（松手保存）</template></span>
+              </div>
+              <span v-else-if="chatDrawer.task.score_source === 'skipped'" class="muted" style="font-size: 12px">已跳过 AI 打分（拖动滑块或点数字可手动给 1–10 分）</span>
+              <span v-else class="muted" style="font-size: 12px">未评分（拖动滑块或点数字给 1–10 分）</span>
+              <span
+                v-if="chatDrawer.task.score_source"
+                :class="['score-src-tag', chatDrawer.task.score_source === 'manual' ? 'is-manual' : (chatDrawer.task.score_source === 'skipped' ? 'is-skipped' : 'is-auto')]"
+              >
+                {{ chatDrawer.task.score_source === 'manual' ? '人工锁定' : (chatDrawer.task.score_source === 'skipped' ? '敏感已跳过' : 'AI 打分') }}
+              </span>
+              <span class="score-weight-pill" title="规模加权平均分中的本会话权重">权重 {{ chatDrawer.task.score_weight || 1 }}×</span>
+            </div>
+            <div class="drawer-score-actions">
+              <el-button
+                v-if="meta.ai_score_enabled"
+                size="small"
+                type="primary"
+                plain
+                :loading="Boolean(aiScoringIds[chatDrawer.task.id])"
+                :disabled="chatDrawer.task.score_source === 'manual' || (chatDrawer.task.status === 'running' && !chatDrawer.task.total_tokens)"
+                :title="chatDrawer.task.score_source === 'manual' ? '人工打分已锁定，撤销打分后可交由 AI 打分' : '手动触发 Decision 2 评分'"
+                @click="runSingleAiScore(chatDrawer.task)"
+              >{{ chatDrawer.task.score_source === 'auto' ? 'AI 重评' : 'AI 打分' }}</el-button>
+              <button
+                v-if="(chatDrawer.task.score !== null && chatDrawer.task.score !== undefined) || chatDrawer.task.score_source === 'skipped'"
+                type="button"
+                class="link-btn"
+                @click="revokeScore(chatDrawer.task)"
+              >{{ chatDrawer.task.score_source === 'skipped' ? '取消跳过' : '撤销打分' }}</button>
+            </div>
+          </div>
+
+          <label for="drawer-score-slider" class="sr-only">拖动选择 1 到 10 分</label>
+          <input
+            id="drawer-score-slider"
+            type="range"
+            min="1"
+            max="10"
+            step="1"
+            class="score-slider"
+            :value="Math.round(getScoreDraft(chatDrawer.task))"
+            :aria-valuetext="`${Math.round(getScoreDraft(chatDrawer.task))} 分，${scoreTierLabel(getScoreDraft(chatDrawer.task))}`"
+            :style="sliderStyle(getScoreDraft(chatDrawer.task))"
+            @input="onScoreDraftInput(chatDrawer.task, $event)"
+            @change="commitManualScore(chatDrawer.task, Number($event.target.value))"
+          >
+          <div class="score-ticks">
+            <button
+              v-for="n in 10"
+              :key="n"
+              type="button"
+              :class="['score-tick', { active: ((chatDrawer.task.score !== null && chatDrawer.task.score !== undefined) || draggingScoreIds[chatDrawer.task.id]) && Math.round(getScoreDraft(chatDrawer.task)) === n }]"
+              @click="commitManualScore(chatDrawer.task, n)"
+            >{{ n }}</button>
+          </div>
+
+          <div v-if="chatDrawer.task.score_source === 'skipped' && chatDrawer.task.score_meta" class="drawer-score-meta" style="color: var(--warn)">
+            已跳过 AI 打分：{{ chatDrawer.task.score_meta.skip_reason || '敏感或隐私内容' }}（不会外发到 Decision 2，可随时手动滑块打分）
+          </div>
+
+          <div v-if="chatDrawer.task.score_source === 'auto' && chatDrawer.task.score_meta" class="drawer-score-meta">
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+              <span v-if="chatDrawer.task.score_confidence !== null && chatDrawer.task.score_confidence !== undefined" class="num">
+                置信度 {{ Math.round(chatDrawer.task.score_confidence * 100) }}%
+              </span>
+              <span v-if="chatDrawer.task.raw_score !== null && chatDrawer.task.raw_score !== undefined && chatDrawer.task.penalty_score > 0" class="num" style="color: var(--bad)">
+                初始 {{ formatTaskScore(chatDrawer.task.raw_score) }} − 后验返工扣分 {{ Number(chatDrawer.task.penalty_score).toFixed(1) }} = {{ formatTaskScore(chatDrawer.task.score) }}
+              </span>
+              <span v-if="chatDrawer.task.score_meta.metrics" class="num muted">
+                用户满意度 {{ chatDrawer.task.score_meta.metrics.user_satisfaction }} · 输出质量 {{ chatDrawer.task.score_meta.metrics.output_quality }}
+              </span>
+            </div>
+            <div v-if="chatDrawer.task.score_meta.signals && chatDrawer.task.score_meta.signals.length" class="score-signal-list">
+              <span v-for="sig in chatDrawer.task.score_meta.signals" :key="sig" :class="['score-signal-chip', signalChipClass(sig)]">{{ sig }}</span>
+            </div>
+          </div>
+
+          <!-- 跨会话返工关联与待复核提醒 -->
+          <div v-if="chatDrawer.task.needs_review && chatDrawer.task.score_meta && chatDrawer.task.score_meta.followup_fixes" class="followup-banner">
+            <div class="followup-banner-head">
+              <span>疑似存在后续返工修复（人工评分未被自动修改，请复核）</span>
+              <button type="button" class="link-btn" style="height: 22px; color: var(--warn)" @click="dismissReviewFlag(chatDrawer.task)">忽略提醒</button>
+            </div>
+            <div v-for="fx in chatDrawer.task.score_meta.followup_fixes" :key="fx.task_id" style="margin-top: 4px">
+              · 后续会话
+              <button type="button" class="followup-link-btn" @click="openTaskById(fx.task_id)">{{ fx.task_name }} ({{ fx.short_id }})</button>
+              建议扣减 <strong class="num">-{{ Number(fx.penalty).toFixed(1) }}</strong> 分（置信度 {{ Math.round((fx.confidence || 0) * 100) }}%）
+            </div>
+          </div>
+          <div v-else-if="chatDrawer.task.score_source === 'auto' && chatDrawer.task.penalty_score > 0 && chatDrawer.task.score_meta && chatDrawer.task.score_meta.followup_fixes && chatDrawer.task.score_meta.followup_fixes.length" class="followup-banner" style="background: var(--bad-bg); border-color: var(--bad-border); color: var(--bad)">
+            <div class="followup-banner-head">
+              <span>已触发跨会话后验返工降分（合计 -{{ Number(chatDrawer.task.penalty_score || 0).toFixed(1) }} 分）</span>
+            </div>
+            <div v-for="fx in chatDrawer.task.score_meta.followup_fixes" :key="fx.task_id" style="margin-top: 4px">
+              · 由后续会话
+              <button type="button" class="followup-link-btn" @click="openTaskById(fx.task_id)">{{ fx.task_name }} ({{ fx.short_id }})</button>
+              引入返工扣分 <strong class="num">-{{ Number(fx.penalty).toFixed(1) }}</strong>（置信度 {{ Math.round((fx.confidence || 0) * 100) }}%）
+            </div>
+          </div>
+          <div v-else-if="chatDrawer.task.score_meta && chatDrawer.task.score_meta.followup_fixes && chatDrawer.task.score_meta.followup_fixes.length" class="drawer-score-meta" style="margin-top: 8px; padding-top: 8px">
+            <div class="muted">
+              {{ chatDrawer.task.score_source === 'manual' ? '曾检测到关联后续修复会话（当前以人工评分为准）：' : '已预记录关联后续修复扣分（下次 AI 打分时自动生效）：' }}
+            </div>
+            <div v-for="fx in chatDrawer.task.score_meta.followup_fixes" :key="fx.task_id">
+              · <button type="button" class="followup-link-btn" @click="openTaskById(fx.task_id)">{{ fx.task_name }} ({{ fx.short_id }})</button>
+              <span class="muted">（参考扣分 -{{ Number(fx.penalty).toFixed(1) }} · 置信度 {{ Math.round((fx.confidence || 0) * 100) }}%）</span>
+            </div>
+          </div>
+          <div v-if="chatDrawer.task.score_meta && chatDrawer.task.score_meta.fixed_origin" class="drawer-score-meta" style="margin-top: 8px; padding-top: 8px">
+            <div>
+              关联修复前置会话：
+              <button type="button" class="followup-link-btn" @click="openTaskById(chatDrawer.task.score_meta.fixed_origin.task_id)">
+                {{ chatDrawer.task.score_meta.fixed_origin.task_name }} ({{ chatDrawer.task.score_meta.fixed_origin.short_id }})
+              </button>
+              <span class="muted">
+                · {{ chatDrawer.task.score_meta.fixed_origin.applied
+                  ? `已自动下调 -${Number(chatDrawer.task.score_meta.fixed_origin.penalty).toFixed(1)} 分`
+                  : (chatDrawer.task.score_meta.fixed_origin.origin_score_source === 'manual'
+                    ? '前置为人工锁定，已挂待复核提醒'
+                    : `已预记录 -${Number(chatDrawer.task.score_meta.fixed_origin.penalty).toFixed(1)} 扣分，待前置打分时生效`) }}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 备注 -->
+        <div v-if="chatDrawer.task.id" class="drawer-note">
+          <form v-if="chatDrawer.editingNote" @submit.prevent="saveNote">
+            <div class="drawer-note-head">
+              <label for="drawer-note-input">备注</label>
+            </div>
+            <el-input
+              id="drawer-note-input"
+              ref="noteInputEl"
+              v-model="chatDrawer.noteText"
+              type="textarea"
+              :rows="3"
+              placeholder="交付质量、模型表现、可以改进的地方"
+              maxlength="1000"
+              show-word-limit
+              :disabled="chatDrawer.savingNote"
+              style="margin-top: 8px"
+              @keydown="onNoteKeydown"
+            ></el-input>
+            <div class="drawer-note-actions">
+              <span class="drawer-note-hint">
+                <kbd>Ctrl</kbd><span>/</span><kbd>⌘</kbd><span>+</span><kbd>Enter</kbd><span>保存</span>
+                <span>·</span>
+                <kbd>Esc</kbd><span>取消</span>
+              </span>
+              <div>
+                <el-button size="small" native-type="button" :disabled="chatDrawer.savingNote" @click="cancelNoteEdit">取消</el-button>
+                <el-button size="small" type="primary" native-type="submit" :loading="chatDrawer.savingNote">保存</el-button>
+              </div>
+            </div>
+          </form>
+          <div v-else-if="chatDrawer.task.comment">
+            <div class="drawer-note-head">
+              <span>备注</span>
+              <button type="button" class="rename-btn" @click="startNoteEdit">编辑</button>
+            </div>
+            <div class="drawer-note-body" @click="startNoteEdit">{{ chatDrawer.task.comment }}</div>
+          </div>
+          <div v-else class="drawer-note-head drawer-note-empty-row" @click="startNoteEdit">
+            <span>备注 <span class="muted" style="margin-left: 8px">暂无备注</span></span>
+            <button type="button" class="rename-btn" @click.stop="startNoteEdit">添加备注</button>
+          </div>
+        </div>
+
+        <div class="drawer-bar">
+          <span class="num">{{ formatInt(chatDrawer.messages.length) }} 条消息</span>
+          <el-switch v-model="chatDrawer.hideTools" size="small" active-text="隐藏工具调用"></el-switch>
+        </div>
+
+        <div v-if="!chatDrawer.loading && !chatDrawer.messages.length" class="empty-state">这条任务没有上报对话记录</div>
+
+        <div class="msgs">
+          <template v-for="item in displayMessages" :key="item.key">
+            <div v-if="item.kind === 'user'" class="msg-user">
+              <div class="msg-head"><span>提问</span><span class="num">{{ item.msg.created_at }}</span></div>
+              <div class="text">{{ item.msg.content }}</div>
+            </div>
+
+            <div v-else-if="item.kind === 'tool_group' && !isMobile && item.stepCount === 1" class="msg-tool">
+              <span class="num">{{ item.steps[0].created_at }}</span>
+              <span v-for="t in item.aggTools" :key="t.raw" class="chip" :title="t.raw">{{ t.short }}<template v-if="t.count > 1"> ×{{ t.count }}</template></span>
+              <span v-if="!item.aggTools.length">模型输出</span>
+              <span class="line"></span>
+              <span class="usage">{{ usageText(item.steps[0]) }} · <span class="cost">{{ item.steps[0].cost_str }}</span></span>
+            </div>
+
+            <div v-else-if="item.kind === 'tool_group'" :class="['tool-group', { 'is-open': expandedToolGroups[item.key] }]">
+              <button
+                type="button"
+                class="tool-group-bar"
+                :aria-expanded="Boolean(expandedToolGroups[item.key])"
+                @click="toggleToolGroup(item.key)"
+              >
+                <span class="tool-group-left">
+                  <svg class="tool-group-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="6 9 12 15 18 9"></polyline>
+                  </svg>
+                  <span v-if="item.timeText" class="tool-group-time num">{{ item.timeText }}</span>
+                  <span class="tool-group-text">{{ item.summaryText }}</span>
+                </span>
+                <span class="tool-group-right">
+                  <span class="tool-group-desktop-usage">{{ usageText(item.usage) }} · </span>
+                  <span class="cost">{{ item.cost_str }}</span>
+                </span>
+              </button>
+              <div v-if="expandedToolGroups[item.key]" class="tool-group-body">
+                <div v-for="st in item.steps" :key="st._idx" class="tool-group-step">
+                  <span class="num">{{ st.created_at }}</span>
+                  <span v-for="t in st.aggTools" :key="t.raw" class="chip" :title="t.raw">{{ t.short }}<template v-if="t.count > 1"> ×{{ t.count }}</template></span>
+                  <span v-if="!st.aggTools.length">模型输出</span>
+                  <span class="usage">{{ usageText(st) }} · <span class="cost">{{ st.cost_str }}</span></span>
+                </div>
+              </div>
+            </div>
+
+            <div v-else class="msg-ai">
+              <div class="msg-head">
+                <span class="num">{{ item.msg.created_at }}<template v-for="t in item.msg.aggTools" :key="t.raw"> · {{ t.short }}<template v-if="t.count > 1"> ×{{ t.count }}</template></template></span>
+                <span class="usage">{{ usageText(item.msg) }} · <span class="cost">{{ item.msg.cost_str }}</span></span>
+              </div>
+              <div class="md" v-html="item.msg.html"></div>
+            </div>
+          </template>
+        </div>
+        <div v-if="chatDrawer.task.status === 'running'" class="drawer-running-banner">
+          <span class="drawer-running-info">
+            <span class="running-dot" aria-hidden="true"></span>
+            <span>任务运行中<template v-if="runningElapsed(chatDrawer.task.running_since)">（已运行 <b class="num">{{ runningElapsed(chatDrawer.task.running_since) }}</b>）</template>，完成后自动同步完整对话与费用</span>
+          </span>
+          <button type="button" class="banner-action-btn" :disabled="chatDrawer.cancelling" @click="cancelRunningTask">
+            {{ chatDrawer.task.is_placeholder ? '结束占位' : '标记结束' }}
+          </button>
+        </div>
+
+        <!-- 远程续聊面板 -->
+        <div v-if="chatDrawer.task.id" class="remote-panel">
+          <div class="remote-panel-head">
+            <div class="remote-panel-title">
+              <span>远程继续执行</span>
+              <span v-if="drawerRemoteStatus.online" :class="['remote-tag', drawerRemoteStatus.deriveCli ? 'warn' : 'ok']">
+                {{ drawerRemoteStatus.deriveCli ? '派生 CLI 新会话' : '原地续跑' }} · {{ drawerRemoteStatus.deviceName }}
+              </span>
+              <span v-else class="remote-tag">设备离线</span>
+            </div>
+            <el-select
+              v-if="remote.devices.length > 1 || (!drawerRemoteStatus.online && remote.devices.length > 0)"
+              v-model="drawerContinue.device_name"
+              size="small"
+              placeholder="选择执行设备"
+              class="remote-device-select"
+            >
+              <el-option
+                v-for="d in remote.devices"
+                :key="d.device_name"
+                :label="d.device_name"
+                :value="d.device_name"
+              ></el-option>
+            </el-select>
+          </div>
+
+          <div v-if="chatDrawer.task.workspace_path || chatDrawer.task.client_kind" class="remote-meta-row">
+            <span v-if="chatDrawer.task.client_kind" class="remote-meta-item"><span class="remote-meta-key">客户端：</span><span>{{ clientKindLabel(chatDrawer.task.client_kind) }}</span></span>
+            <span v-if="chatDrawer.task.workspace_path" class="remote-meta-item"><span class="remote-meta-key">目录：</span><code>{{ chatDrawer.task.workspace_path }}</code></span>
+          </div>
+
+          <div v-if="isDeriveHandoffWaiting" class="derive-handoff-banner">
+            <span class="derive-handoff-text">
+              <span class="derive-spinner" aria-hidden="true"></span>
+              <span>{{ chatDrawer.task.source === 'codex' ? '原会话被桌面端占用，已自动改走分叉新会话，等待新会话 ID 上报后自动跳转…' : '已下发派生 CLI 指令，等待新会话 ID 上报后自动跳转（通知/收藏请在新会话中操作）' }}</span>
+            </span>
+          </div>
+          <div v-else-if="derivedTargetTaskId" class="remote-derived-banner">
+            <span>该桌面会话已派生 CLI 会话，建议前往派生会话继续对话，避免重复创建新会话。</span>
+            <div class="remote-derived-actions">
+              <el-button size="small" type="primary" @click="jumpToSyncedTask(derivedTargetTaskId)">前往派生 CLI 会话</el-button>
+              <button type="button" class="link-btn" @click="drawerContinue.showRederiveForm = !drawerContinue.showRederiveForm">
+                {{ drawerContinue.showRederiveForm ? '收起重新派生' : '仍要重新派生新会话' }}
+              </button>
+            </div>
+          </div>
+          <div v-else-if="drawerRemoteStatus.online && drawerRemoteStatus.deriveCli" class="remote-hint">
+            桌面端与 CLI 会话隔离；发送后将在原目录派生新 CLI 会话，新会话建立后自动跳转并接管实时流
+          </div>
+          <div v-else-if="!drawerRemoteStatus.online" class="remote-hint offline">
+            {{ drawerRemoteStatus.reason }}
+          </div>
+
+          <!-- 实时远程执行输出卡（已完成并同步进对话流后自动收起，仅保留进行中与失败/未同步结果） -->
+          <div v-if="visibleDrawerRemoteRun" class="remote-stream-card">
+            <div class="remote-stream-head">
+              <div class="remote-panel-title">
+                <span :class="['remote-tag', remoteRunStatusClass(visibleDrawerRemoteRun.status)]">
+                  {{ remoteRunStatusLabel(visibleDrawerRemoteRun.status) }}
+                </span>
+                <span class="num muted" style="font-size: 12px">{{ visibleDrawerRemoteRun.device_name }} · {{ sourceLabel(visibleDrawerRemoteRun.source) }}</span>
+              </div>
+              <div class="remote-stream-actions">
+                <el-button
+                  v-if="visibleDrawerRemoteRun.result_task_id && visibleDrawerRemoteRun.result_task_id !== chatDrawer.task.id"
+                  size="small"
+                  type="primary"
+                  plain
+                  @click="jumpToSyncedTask(visibleDrawerRemoteRun.result_task_id)"
+                >{{ visibleDrawerRemoteRun.source === 'codex' ? '打开分叉会话' : '打开派生会话' }}</el-button>
+                <el-button
+                  v-if="visibleDrawerRemoteRun.status === 'queued' || visibleDrawerRemoteRun.status === 'running'"
+                  size="small"
+                  type="danger"
+                  plain
+                  :loading="drawerContinue.aborting"
+                  @click="abortRemoteRun(visibleDrawerRemoteRun.id)"
+                >停止生成</el-button>
+              </div>
+            </div>
+            <div v-if="visibleDrawerRemoteRun.steps && visibleDrawerRemoteRun.steps.length" class="remote-steps">
+              <div v-for="(st, idx) in visibleDrawerRemoteRun.steps.slice(-8)" :key="idx" class="remote-step-item">
+                <span class="remote-step-title">{{ st.title }}</span>
+                <span v-if="st.detail" class="remote-step-detail" :title="st.detail">{{ st.detail }}</span>
+              </div>
+            </div>
+            <div v-if="visibleDrawerRemoteRun.output_text" class="md" v-html="renderMarkdown(visibleDrawerRemoteRun.output_text)"></div>
+            <div v-else-if="visibleDrawerRemoteRun.status === 'queued' || visibleDrawerRemoteRun.status === 'running'" class="muted" style="font-size: 12px">
+              已下发至 {{ visibleDrawerRemoteRun.device_name }}，等待本机 CLI 输出…
+            </div>
+            <div v-if="visibleDrawerRemoteRun.error_message" class="remote-stream-err">{{ visibleDrawerRemoteRun.error_message }}</div>
+          </div>
+
+          <template v-if="!isDeriveHandoffWaiting && (!derivedTargetTaskId || drawerContinue.showRederiveForm)">
+          <div v-if="!chatDrawer.task.workspace_path && drawerRemoteStatus.online" class="remote-ws-block">
+            <label class="remote-field-label is-compact" for="drawer-remote-ws">项目工作目录</label>
+            <el-input
+              id="drawer-remote-ws"
+              v-model="drawerContinue.workspace_path"
+              size="small"
+              class="remote-mono-input"
+              spellcheck="false"
+              placeholder="历史任务未记录目录，请填写白名单内路径"
+            ></el-input>
+            <div v-if="drawerSelectedDevice && drawerSelectedDevice.workspace_roots.length" class="remote-ws-chips">
+              <button
+                v-for="r in drawerSelectedDevice.workspace_roots"
+                :key="r"
+                type="button"
+                :class="['remote-ws-chip', { 'is-active': drawerContinue.workspace_path.trim() === r }]"
+                :title="r"
+                @click="drawerContinue.workspace_path = r"
+              >{{ r }}</button>
+            </div>
+          </div>
+
+          <div class="remote-config-group">
+            <div :class="['remote-params-grid', { 'is-two-col': !drawerContinueSupportsEffort }]">
+              <div class="remote-field remote-field-model">
+                <label class="remote-field-label is-compact">模型</label>
+                <el-select
+                  v-if="drawerContinueModelOptions.length"
+                  v-model="drawerContinue.model"
+                  size="small"
+                  filterable
+                  allow-create
+                  default-first-option
+                  clearable
+                  value-on-clear=""
+                  no-data-text="可输入自定义模型 ID 后回车"
+                  placeholder="留空沿用默认"
+                  style="width: 100%"
+                  @change="onDrawerContinueModelChange"
+                >
+                  <el-option
+                    v-for="opt in drawerContinueModelOptions"
+                    :key="opt.value"
+                    :label="opt.label"
+                    :value="opt.value"
+                  ></el-option>
+                </el-select>
+                <el-input
+                  v-else
+                  v-model="drawerContinue.model"
+                  size="small"
+                  spellcheck="false"
+                  placeholder="留空沿用默认"
+                  style="width: 100%"
+                ></el-input>
+              </div>
+              <div v-if="drawerContinueSupportsEffort" class="remote-field">
+                <label class="remote-field-label is-compact">推理强度</label>
+                <el-select
+                  v-model="drawerContinue.effort"
+                  size="small"
+                  clearable
+                  value-on-clear=""
+                  :disabled="!drawerContinueEffortOptions.length"
+                  :placeholder="drawerContinueEffortOptions.length ? '默认' : '该模型固定'"
+                  style="width: 100%"
+                >
+                  <el-option
+                    v-for="opt in drawerContinueEffortOptions"
+                    :key="opt.value"
+                    :label="opt.label"
+                    :value="opt.value"
+                  ></el-option>
+                </el-select>
+              </div>
+              <div class="remote-field">
+                <label class="remote-field-label is-compact">权限模式</label>
+                <el-select v-model="drawerContinue.permission_mode" size="small" style="width: 100%">
+                  <el-option label="自动模式 (auto)" value="auto"></el-option>
+                  <el-option label="编辑自动确认" value="accept_edits"></el-option>
+                  <el-option label="只读规划 (plan)" value="plan"></el-option>
+                  <el-option
+                    label="免确认 (bypass)"
+                    value="bypass"
+                    :disabled="!(drawerSelectedDevice && drawerSelectedDevice.allow_bypass_permissions)"
+                  ></el-option>
+                </el-select>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="voiceDrawer.phase !== 'idle'" class="voice-draft-card">
+            <div class="voice-draft-head">
+              <span class="voice-draft-badge">
+                <span v-if="voiceDrawer.phase === 'recording_draft' || voiceDrawer.phase === 'recording_correction'" class="voice-rec-dot" aria-hidden="true"></span>
+                <span v-if="voiceDrawer.phase === 'recording_draft'">正在听… · {{ formatVoiceDuration(voiceDrawer.durationSec) }}</span>
+                <span v-else-if="voiceDrawer.phase === 'recording_correction'">正在听（口头纠正）· {{ formatVoiceDuration(voiceDrawer.durationSec) }}</span>
+                <span v-else-if="voiceDrawer.phase === 'transcribing'">{{ voiceDrawer.autoStopped ? '已自动停录，正在转写…' : '正在转写语音…' }}</span>
+                <span v-else-if="voiceDrawer.phase === 'confirming'">正在自动纠错并填入输入框…</span>
+                <span v-else>已转写（点“确认并纠错”自动润色填入下方输入框）</span>
+              </span>
+              <span
+                v-if="(voiceDrawer.phase === 'recording_draft' || voiceDrawer.phase === 'recording_correction') && voiceDrawer.vadActive"
+                class="voice-level-meter"
+                aria-hidden="true"
+              >
+                <span class="voice-level-bar" :style="{ transform: `scaleX(${Math.max(0.06, voiceDrawer.inputLevel / 100)})` }"></span>
+              </span>
+              <span v-else-if="voiceDrawer.lastModel" class="num">{{ voiceDrawer.lastModel }}</span>
+            </div>
+            <div
+              v-if="(voiceDrawer.phase === 'recording_draft' || voiceDrawer.phase === 'recording_correction') && voiceDrawer.vadActive && voiceDrawer.silenceProgress > 0"
+              class="voice-silence-bar"
+              aria-hidden="true"
+            >
+              <span class="voice-silence-fill" :style="{ transform: `scaleX(${voiceDrawer.silenceProgress / 100})` }"></span>
+            </div>
+            <textarea
+              v-if="voiceDrawer.draftText || voiceDrawer.phase === 'draft' || voiceDrawer.phase === 'recording_correction' || voiceDrawer.phase === 'confirming' || (voiceDrawer.phase === 'transcribing' && voiceDrawer.draftText)"
+              v-model="voiceDrawer.draftText"
+              class="voice-draft-textarea"
+              aria-label="语音转写草稿"
+              rows="2"
+              :disabled="voiceDrawer.phase === 'confirming'"
+              placeholder="识别出的转写内容会显示在这里，可直接编辑或点“确认并纠错”自动润色填入输入框"
+              @keydown="onVoiceDraftKeydown('drawer', drawerContinue, $event)"
+            ></textarea>
+            <div v-else class="voice-draft-status">
+              <template v-if="voiceDrawer.phase === 'transcribing'">正在调用语音转写模型，完成后点一次「确认并纠错」即可入框…</template>
+              <template v-else-if="voiceDrawer.vadActive">
+                {{ voiceDrawer.silenceProgress > 0 ? '检测到停顿，即将自动转写…' : (voiceDrawer.hasSpeech ? '正在收音，说完停顿约 1.8 秒将自动转写' : '请开始说话，说完停顿约 1.8 秒将自动转写') }}
+              </template>
+              <template v-else>请开始说话，说完后点击「立即转写」。</template>
+            </div>
+            <div v-if="voiceDrawer.corrections.length" class="voice-correction-list">
+              <div v-for="(c, idx) in voiceDrawer.corrections" :key="idx" class="voice-correction-item">
+                <span>纠正 {{ idx + 1 }}：{{ c }}</span>
+                <button type="button" class="voice-correction-remove" aria-label="删除纠正" :disabled="voiceDrawer.phase === 'confirming'" @click="removeVoiceCorrection('drawer', idx)">×</button>
+              </div>
+            </div>
+            <div v-if="voiceDrawer.error" class="voice-error-tip" role="alert">{{ voiceDrawer.error }}</div>
+            <div class="voice-draft-actions">
+              <div class="voice-draft-actions-left">
+                <button
+                  v-if="voiceDrawer.phase === 'recording_draft' || voiceDrawer.phase === 'recording_correction'"
+                  type="button"
+                  class="voice-trigger-btn is-recording"
+                  @click="stopVoiceRecording('drawer')"
+                >
+                  <span class="voice-rec-dot" aria-hidden="true"></span>
+                  <span>立即转写</span>
+                </button>
+                <template v-else>
+                  <el-checkbox
+                    v-if="chatDrawer.task.id"
+                    v-model="voiceDrawer.includeContext"
+                    size="small"
+                    :disabled="voiceDrawer.phase === 'confirming'"
+                    title="确认纠错时附带最近 3 轮已脱敏对话作术语与指代参照；命中敏感规则会自动跳过"
+                  >参照最近 3 轮对话</el-checkbox>
+                  <button
+                    v-if="voiceDrawer.phase === 'draft'"
+                    type="button"
+                    class="voice-secondary-link"
+                    @click="restartVoiceRecording('drawer')"
+                  >重录</button>
+                  <button
+                    v-if="voiceDrawer.phase === 'draft'"
+                    type="button"
+                    class="voice-secondary-link"
+                    :disabled="voiceDrawer.corrections.length >= 12"
+                    :title="voiceDrawer.corrections.length >= 12 ? '最多支持 12 条口头纠正，请先确认或删除旧条目' : '通过语音追加一条口头修改意见'"
+                    @click="startVoiceRecording('drawer', 'correction')"
+                  >口头纠正</button>
+                </template>
+              </div>
+              <div class="voice-draft-actions-right">
+                <el-button
+                  v-if="voiceDrawer.phase === 'recording_draft' || voiceDrawer.phase === 'recording_correction'"
+                  size="small"
+                  @click="cancelVoiceRecording('drawer')"
+                >取消</el-button>
+                <template v-else>
+                  <el-button
+                    size="small"
+                    @click="discardVoiceDraft('drawer')"
+                  >{{ (voiceDrawer.phase === 'transcribing' || voiceDrawer.phase === 'confirming') ? '取消' : '丢弃' }}</el-button>
+                  <el-button
+                    size="small"
+                    type="primary"
+                    :loading="voiceDrawer.phase === 'confirming'"
+                    :disabled="!voiceDrawer.draftText.trim() || voiceDrawer.phase === 'transcribing'"
+                    @click="confirmVoiceDraft('drawer', drawerContinue)"
+                  >{{ voiceDrawer.phase === 'confirming' ? '纠错中…' : '确认并纠错' }}</el-button>
+                </template>
+              </div>
+            </div>
+          </div>
+
+          <el-input
+            id="drawer-continue-prompt"
+            v-model="drawerContinue.prompt"
+            type="textarea"
+            :rows="3"
+            :disabled="!drawerRemoteStatus.online || drawerContinue.submitting || isDrawerRemoteBusy"
+            :placeholder="drawerRemoteStatus.online ? '输入要继续执行的指令' : '等待对应设备上线后即可发送'"
+            @keydown="onContinueKeydown"
+          ></el-input>
+
+          <div class="remote-action-bar">
+            <div class="remote-action-left">
+              <button
+                v-if="meta.voice_enabled && voiceDrawer.phase === 'idle'"
+                type="button"
+                class="voice-trigger-btn"
+                :disabled="!drawerRemoteStatus.online || isDrawerRemoteBusy || !voiceSupported"
+                :title="voiceSupported ? '点击开始说话，停顿约 1.8 秒自动转写，点一次确认即可自动纠错填入输入框' : '当前浏览器不支持录音（需 HTTPS 与麦克风权限）'"
+                @click="startVoiceRecording('drawer', 'draft')"
+              >
+                <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="9" y="2" width="6" height="12" rx="3"></rect>
+                  <path d="M5 10a7 7 0 0 0 14 0"></path>
+                  <line x1="12" y1="19" x2="12" y2="22"></line>
+                </svg>
+                <span>语音输入</span>
+              </button>
+              <el-checkbox
+                v-if="chatDrawer.task.source === 'antigravity'"
+                v-model="drawerContinue.goalMode"
+                size="small"
+                :disabled="!drawerRemoteStatus.online || isDrawerRemoteBusy"
+                title="开启后自动加 /goal 前缀，持续自检直到目标完成"
+              >/goal 模式</el-checkbox>
+              <el-checkbox
+                v-if="meta.bark_enabled"
+                v-model="drawerContinue.notifyOnComplete"
+                size="small"
+                :disabled="!drawerRemoteStatus.online || isDrawerRemoteBusy"
+              >完成后 Bark 通知</el-checkbox>
+              <span class="remote-kbd-hint" aria-hidden="true"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> 发送</span>
+            </div>
+            <div class="remote-action-right">
+              <el-button
+                v-if="chatDrawer.task.source === 'antigravity' && !drawerRemoteStatus.deriveCli"
+                size="small"
+                :disabled="!drawerRemoteStatus.online || isDrawerRemoteBusy"
+                :loading="drawerContinue.submitting"
+                title="输入框为空时仅压缩上下文并暂停；有内容时按重点压缩并立刻继续执行"
+                @click="submitRemoteCompact"
+              >压缩 /compact</el-button>
+              <el-button
+                size="small"
+                type="primary"
+                :disabled="!drawerRemoteStatus.online || !drawerContinue.prompt.trim() || isDrawerRemoteBusy"
+                :loading="drawerContinue.submitting"
+                @click="submitRemoteContinue"
+              >{{ drawerContinueSubmitLabel }}</el-button>
+            </div>
+          </div>
+          </template>
+        </div>
+      </div>
+    </el-drawer>
+
+    <!-- 远程新建任务弹窗 -->
+    <el-dialog
+      v-model="remoteNew.visible"
+      title="远程执行新任务"
+      class="remote-new-dialog"
+      :width="isMobile ? 'calc(100vw - 24px)' : '600px'"
+      :top="isMobile ? '6vh' : '10vh'"
+      destroy-on-close
+    >
+      <div v-if="!remote.devices.length" class="remote-hint offline" style="margin-bottom: 0">
+        当前没有在线设备，请先在目标开发机本机启动：
+        <div style="margin-top: 8px"><code>python3 scripts/remote_worker.py</code></div>
+      </div>
+      <div v-else class="remote-new-form">
+        <div class="remote-form-row">
+          <div class="remote-field">
+            <label class="remote-field-label">目标设备</label>
+            <el-select v-model="remoteNew.device_name" style="width: 100%" @change="onRemoteNewDeviceChange">
+              <el-option
+                v-for="d in remote.devices"
+                :key="d.device_name"
+                :label="`${d.device_name} (${d.os_name || '在线'})`"
+                :value="d.device_name"
+              ></el-option>
+            </el-select>
+          </div>
+          <div class="remote-field">
+            <label class="remote-field-label">执行工具</label>
+            <el-select v-model="remoteNew.source" style="width: 100%" @change="onRemoteNewSourceChange">
+              <el-option
+                v-for="t in remoteNewAvailableTools"
+                :key="t.source"
+                :label="`${sourceLabel(t.source)}${t.version ? ' · ' + t.version : ''}`"
+                :value="t.source"
+              ></el-option>
+            </el-select>
+          </div>
+        </div>
+
+        <div class="remote-field">
+          <label class="remote-field-label" for="remote-new-ws">
+            <span>项目工作目录</span>
+            <span class="remote-field-hint">须在白名单根目录内</span>
+          </label>
+          <el-input
+            id="remote-new-ws"
+            v-model="remoteNew.workspace_path"
+            class="remote-mono-input"
+            spellcheck="false"
+            placeholder="如 /path/to/project 或 C:\Users\demo\Projects\my-app"
+          ></el-input>
+          <div v-if="remoteNewSelectedDevice && remoteNewSelectedDevice.workspace_roots.length" class="remote-ws-chips">
+            <button
+              v-for="r in remoteNewSelectedDevice.workspace_roots"
+              :key="r"
+              type="button"
+              :class="['remote-ws-chip', { 'is-active': remoteNew.workspace_path.trim() === r }]"
+              :title="r"
+              @click="remoteNew.workspace_path = r"
+            >{{ r }}</button>
+          </div>
+        </div>
+
+        <div class="remote-config-group">
+          <div :class="['remote-params-grid', { 'is-two-col': !remoteNewSupportsEffort }]">
+            <div class="remote-field remote-field-model">
+              <label class="remote-field-label">模型</label>
+              <el-select
+                v-if="remoteNewModelOptions.length"
+                v-model="remoteNew.model"
+                filterable
+                allow-create
+                default-first-option
+                clearable
+                value-on-clear=""
+                no-data-text="可输入自定义模型 ID 后回车"
+                placeholder="留空使用本机默认"
+                style="width: 100%"
+                @change="onRemoteNewModelChange"
+              >
+                <el-option
+                  v-for="opt in remoteNewModelOptions"
+                  :key="opt.value"
+                  :label="opt.label"
+                  :value="opt.value"
+                ></el-option>
+              </el-select>
+              <el-input
+                v-else
+                v-model="remoteNew.model"
+                spellcheck="false"
+                placeholder="留空使用本机默认"
+                style="width: 100%"
+              ></el-input>
+            </div>
+            <div v-if="remoteNewSupportsEffort" class="remote-field">
+              <label class="remote-field-label">推理强度</label>
+              <el-select
+                v-model="remoteNew.effort"
+                clearable
+                value-on-clear=""
+                :disabled="!remoteNewEffortOptions.length"
+                :placeholder="remoteNewEffortOptions.length ? '默认' : '该模型固定'"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="opt in remoteNewEffortOptions"
+                  :key="opt.value"
+                  :label="opt.label"
+                  :value="opt.value"
+                ></el-option>
+              </el-select>
+            </div>
+            <div class="remote-field">
+              <label class="remote-field-label">权限模式</label>
+              <el-select v-model="remoteNew.permission_mode" style="width: 100%">
+                <el-option label="自动模式 (auto)" value="auto"></el-option>
+                <el-option label="编辑自动确认" value="accept_edits"></el-option>
+                <el-option label="只读规划 (plan)" value="plan"></el-option>
+                <el-option
+                  label="免确认 (bypass)"
+                  value="bypass"
+                  :disabled="!(remoteNewSelectedDevice && remoteNewSelectedDevice.allow_bypass_permissions)"
+                ></el-option>
+              </el-select>
+            </div>
+          </div>
+        </div>
+
+        <div class="remote-field">
+          <div class="remote-field-label" style="flex-wrap: wrap; gap: 4px 12px">
+            <label for="remote-new-prompt">任务指令</label>
+            <div class="remote-new-toggles" style="display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap">
+              <button
+                v-if="meta.voice_enabled && voiceNew.phase === 'idle'"
+                type="button"
+                class="voice-trigger-btn"
+                :disabled="!voiceSupported"
+                :title="voiceSupported ? '点击开始说话，停顿约 1.8 秒自动转写，点一次确认即可自动纠错填入输入框' : '当前浏览器不支持录音（需 HTTPS 与麦克风权限）'"
+                @click="startVoiceRecording('new', 'draft')"
+              >
+                <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="9" y="2" width="6" height="12" rx="3"></rect>
+                  <path d="M5 10a7 7 0 0 0 14 0"></path>
+                  <line x1="12" y1="19" x2="12" y2="22"></line>
+                </svg>
+                <span>语音输入</span>
+              </button>
+              <el-checkbox
+                v-if="remoteNew.source === 'antigravity'"
+                v-model="remoteNew.goalMode"
+                size="small"
+                title="开启后自动以 /goal 启动，持续自检直到达成目标"
+              >/goal 长任务</el-checkbox>
+              <el-checkbox
+                v-if="meta.bark_enabled"
+                v-model="remoteNew.notifyOnComplete"
+                size="small"
+              >完成后 Bark 通知</el-checkbox>
+            </div>
+          </div>
+          <div v-if="voiceNew.phase !== 'idle'" class="voice-draft-card">
+            <div class="voice-draft-head">
+              <span class="voice-draft-badge">
+                <span v-if="voiceNew.phase === 'recording_draft' || voiceNew.phase === 'recording_correction'" class="voice-rec-dot" aria-hidden="true"></span>
+                <span v-if="voiceNew.phase === 'recording_draft'">正在听… · {{ formatVoiceDuration(voiceNew.durationSec) }}</span>
+                <span v-else-if="voiceNew.phase === 'recording_correction'">正在听（口头纠正）· {{ formatVoiceDuration(voiceNew.durationSec) }}</span>
+                <span v-else-if="voiceNew.phase === 'transcribing'">{{ voiceNew.autoStopped ? '已自动停录，正在转写…' : '正在转写语音…' }}</span>
+                <span v-else-if="voiceNew.phase === 'confirming'">正在自动纠错并填入输入框…</span>
+                <span v-else>已转写（点“确认并纠错”自动润色填入下方输入框）</span>
+              </span>
+              <span
+                v-if="(voiceNew.phase === 'recording_draft' || voiceNew.phase === 'recording_correction') && voiceNew.vadActive"
+                class="voice-level-meter"
+                aria-hidden="true"
+              >
+                <span class="voice-level-bar" :style="{ transform: `scaleX(${Math.max(0.06, voiceNew.inputLevel / 100)})` }"></span>
+              </span>
+              <span v-else-if="voiceNew.lastModel" class="num">{{ voiceNew.lastModel }}</span>
+            </div>
+            <div
+              v-if="(voiceNew.phase === 'recording_draft' || voiceNew.phase === 'recording_correction') && voiceNew.vadActive && voiceNew.silenceProgress > 0"
+              class="voice-silence-bar"
+              aria-hidden="true"
+            >
+              <span class="voice-silence-fill" :style="{ transform: `scaleX(${voiceNew.silenceProgress / 100})` }"></span>
+            </div>
+            <textarea
+              v-if="voiceNew.draftText || voiceNew.phase === 'draft' || voiceNew.phase === 'recording_correction' || voiceNew.phase === 'confirming' || (voiceNew.phase === 'transcribing' && voiceNew.draftText)"
+              v-model="voiceNew.draftText"
+              class="voice-draft-textarea"
+              aria-label="语音转写草稿"
+              rows="2"
+              :disabled="voiceNew.phase === 'confirming'"
+              placeholder="识别出的转写内容会显示在这里，可直接编辑或点“确认并纠错”自动润色填入输入框"
+              @keydown="onVoiceDraftKeydown('new', remoteNew, $event)"
+            ></textarea>
+            <div v-else class="voice-draft-status">
+              <template v-if="voiceNew.phase === 'transcribing'">正在调用语音转写模型，完成后点一次「确认并纠错」即可入框…</template>
+              <template v-else-if="voiceNew.vadActive">
+                {{ voiceNew.silenceProgress > 0 ? '检测到停顿，即将自动转写…' : (voiceNew.hasSpeech ? '正在收音，说完停顿约 1.8 秒将自动转写' : '请开始说话，说完停顿约 1.8 秒将自动转写') }}
+              </template>
+              <template v-else>请开始说话，说完后点击「立即转写」。</template>
+            </div>
+            <div v-if="voiceNew.corrections.length" class="voice-correction-list">
+              <div v-for="(c, idx) in voiceNew.corrections" :key="idx" class="voice-correction-item">
+                <span>纠正 {{ idx + 1 }}：{{ c }}</span>
+                <button type="button" class="voice-correction-remove" aria-label="删除纠正" :disabled="voiceNew.phase === 'confirming'" @click="removeVoiceCorrection('new', idx)">×</button>
+              </div>
+            </div>
+            <div v-if="voiceNew.error" class="voice-error-tip" role="alert">{{ voiceNew.error }}</div>
+            <div class="voice-draft-actions">
+              <div class="voice-draft-actions-left">
+                <button
+                  v-if="voiceNew.phase === 'recording_draft' || voiceNew.phase === 'recording_correction'"
+                  type="button"
+                  class="voice-trigger-btn is-recording"
+                  @click="stopVoiceRecording('new')"
+                >
+                  <span class="voice-rec-dot" aria-hidden="true"></span>
+                  <span>立即转写</span>
+                </button>
+                <template v-else-if="voiceNew.phase === 'draft'">
+                  <button
+                    type="button"
+                    class="voice-secondary-link"
+                    @click="restartVoiceRecording('new')"
+                  >重录</button>
+                  <button
+                    type="button"
+                    class="voice-secondary-link"
+                    :disabled="voiceNew.corrections.length >= 12"
+                    :title="voiceNew.corrections.length >= 12 ? '最多支持 12 条口头纠正，请先确认或删除旧条目' : '通过语音追加一条口头修改意见'"
+                    @click="startVoiceRecording('new', 'correction')"
+                  >口头纠正</button>
+                </template>
+              </div>
+              <div class="voice-draft-actions-right">
+                <el-button
+                  v-if="voiceNew.phase === 'recording_draft' || voiceNew.phase === 'recording_correction'"
+                  size="small"
+                  @click="cancelVoiceRecording('new')"
+                >取消</el-button>
+                <template v-else>
+                  <el-button
+                    size="small"
+                    @click="discardVoiceDraft('new')"
+                  >{{ (voiceNew.phase === 'transcribing' || voiceNew.phase === 'confirming') ? '取消' : '丢弃' }}</el-button>
+                  <el-button
+                    size="small"
+                    type="primary"
+                    :loading="voiceNew.phase === 'confirming'"
+                    :disabled="!voiceNew.draftText.trim() || voiceNew.phase === 'transcribing'"
+                    @click="confirmVoiceDraft('new', remoteNew)"
+                  >{{ voiceNew.phase === 'confirming' ? '纠错中…' : '确认并纠错' }}</el-button>
+                </template>
+              </div>
+            </div>
+          </div>
+          <el-input
+            id="remote-new-prompt"
+            v-model="remoteNew.prompt"
+            type="textarea"
+            :rows="isMobile ? 3 : 4"
+            :placeholder="remoteNew.source === 'antigravity' && remoteNew.goalMode ? '输入目标与验收标准，将以 /goal 自动推进' : '输入要在本机执行的指令'"
+            @keydown="onRemoteNewKeydown"
+          ></el-input>
+        </div>
+
+        <div v-if="isNewRunHandoffWaiting" class="derive-handoff-banner" role="status" aria-live="polite" style="margin-bottom: 0">
+          <span class="derive-handoff-text">
+            <span class="derive-spinner" aria-hidden="true"></span>
+            <span>正在本机创建新会话，新会话上报后将自动打开…</span>
+          </span>
+        </div>
+
+        <div v-if="activeRemoteNewRun" class="remote-stream-card" style="margin-bottom: 0">
+          <div class="remote-stream-head">
+            <span :class="['remote-tag', remoteRunStatusClass(activeRemoteNewRun.status)]">
+              {{ remoteRunStatusLabel(activeRemoteNewRun.status) }}
+            </span>
+            <div class="remote-stream-actions">
+              <el-button
+                v-if="activeRemoteNewRun.result_task_id || activeRemoteNewRun.task_id"
+                size="small"
+                type="primary"
+                plain
+                @click="openTaskFromRemoteNew(activeRemoteNewRun.result_task_id || activeRemoteNewRun.task_id)"
+              >查看任务详情</el-button>
+              <el-button
+                v-if="activeRemoteNewRun.status === 'queued' || activeRemoteNewRun.status === 'running'"
+                size="small"
+                type="danger"
+                plain
+                @click="abortRemoteRun(activeRemoteNewRun.id)"
+              >停止</el-button>
+            </div>
+          </div>
+          <div v-if="activeRemoteNewRun.steps && activeRemoteNewRun.steps.length" class="remote-steps">
+            <div v-for="(st, idx) in activeRemoteNewRun.steps.slice(-6)" :key="idx" class="remote-step-item">
+              <span class="remote-step-title">{{ st.title }}</span>
+              <span v-if="st.detail" class="remote-step-detail" :title="st.detail">{{ st.detail }}</span>
+            </div>
+          </div>
+          <div v-if="activeRemoteNewRun.output_text" class="md" v-html="renderMarkdown(activeRemoteNewRun.output_text)"></div>
+          <div v-if="activeRemoteNewRun.error_message" class="remote-stream-err">{{ activeRemoteNewRun.error_message }}</div>
+        </div>
+      </div>
+      <template #footer>
+        <div class="remote-dialog-footer">
+          <span v-if="remote.devices.length" class="remote-kbd-hint" aria-hidden="true"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> 执行</span>
+          <div class="remote-dialog-footer-actions">
+            <el-button @click="remoteNew.visible = false">关闭</el-button>
+            <el-button
+              v-if="remote.devices.length"
+              type="primary"
+              :loading="remoteNew.submitting"
+              :disabled="!remoteNew.device_name || !remoteNew.source || !remoteNew.workspace_path.trim() || !remoteNew.prompt.trim()"
+              @click="submitRemoteNew"
+            >开始执行</el-button>
+          </div>
+        </div>
+      </template>
+    </el-dialog>
+
+    <!-- 手动批量 AI 打分弹窗 -->
+    <el-dialog
+      v-model="batchScore.visible"
+      title="批量 AI 打分（Gemini Decision 2）"
+      class="batch-score-dialog"
+      :width="isMobile ? 'calc(100vw - 24px)' : '520px'"
+      :top="isMobile ? '8vh' : '15vh'"
+      :close-on-click-modal="batchScore.job.status !== 'running'"
+      @close="onBatchDialogClose"
+    >
+      <div v-if="batchScore.stage === 'preview'" v-loading="batchScore.loadingPreview">
+        <div class="batch-stat-grid">
+          <div class="batch-stat-box">
+            <div class="batch-stat-label">本次待打分</div>
+            <div class="batch-stat-val" style="color: var(--accent)">{{ formatInt(batchScore.preview.eligible_count) }}</div>
+          </div>
+          <div class="batch-stat-box">
+            <div class="batch-stat-label">人工保护跳过</div>
+            <div class="batch-stat-val">{{ formatInt(batchScore.preview.skipped_manual_count) }}</div>
+          </div>
+          <div class="batch-stat-box">
+            <div class="batch-stat-label">主评分预估费用</div>
+            <div class="batch-stat-val">${{ Number(batchScore.preview.estimated_cost_usd || 0).toFixed(4) }}</div>
+          </div>
+        </div>
+        <div class="batch-desc">
+          范围：当前筛选下 <strong>{{ formatInt(batchScore.preview.total_matched) }}</strong> 条已完成会话
+          （主评分约 <span class="num">{{ formatTokens(batchScore.preview.estimated_input_tokens) }}</span> Tokens；
+          <template v-if="batchScore.preview.eligible_count > 0">
+            预计 <strong>{{ formatInt(batchScore.preview.estimated_requests ?? batchScore.preview.eligible_count) }}</strong> 次请求，<template v-if="batchScore.preview.pack_max_tasks > 1">每包最多 {{ batchScore.preview.pack_max_tasks }} 条</template><template v-else>逐条独立评分</template>，归因和重试另计；
+            <template v-if="batchScore.preview.pending_followup_count">另有 {{ batchScore.preview.pending_followup_count }} 条只补归因；</template>
+          </template>
+          跳过已有 AI 评 {{ formatInt(batchScore.preview.skipped_auto_count) }}、极轻 {{ formatInt(batchScore.preview.skipped_light_single_count) }}、无内容 {{ formatInt(batchScore.preview.skipped_no_messages_count) }}、敏感 {{ formatInt(batchScore.preview.skipped_sensitive_count || 0) }}）。
+          人工评分受保护，续聊重报的会话会自动清空旧 AI 评分待重评。
+        </div>
+        <div class="batch-options">
+          <el-checkbox v-model="batchScore.options.include_auto" @change="loadBatchScorePreview">
+            重算已有 AI 评分（始终跳过人工锁定）
+          </el-checkbox>
+          <el-checkbox v-model="batchScore.options.skip_light_single_round" @change="loadBatchScorePreview">
+            跳过极轻小任务（权重 0.25×）
+          </el-checkbox>
+          <el-checkbox v-model="batchScore.options.check_followup" @change="loadBatchScorePreview">
+            跨会话返工归因（72h 前置降分 / 人工待复核）
+          </el-checkbox>
+        </div>
+      </div>
+
+      <div v-else class="batch-progress-box">
+        <div style="display: flex; align-items: center; justify-content: space-between; font-size: 13px">
+          <span>
+            <strong v-if="batchScore.job.status === 'running' && batchScore.job.stage === 'followup'">
+              正在跨会话返工归因…
+            </strong>
+            <strong v-else-if="batchScore.job.status === 'running'">
+              <template v-if="batchScore.job.pack_max_tasks > 1 && batchScore.job.concurrency > 1">正在打包并发打分（{{ batchScore.job.pack_max_tasks }} 条/包 · {{ batchScore.job.concurrency }} 并发）…</template>
+              <template v-else-if="batchScore.job.pack_max_tasks > 1">正在打包打分（{{ batchScore.job.pack_max_tasks }} 条/包）…</template>
+              <template v-else-if="batchScore.job.concurrency > 1">正在并发打分（{{ batchScore.job.concurrency }} 并发）…</template>
+              <template v-else>正在打分…</template>
+            </strong>
+            <strong v-else-if="batchScore.job.status === 'completed'" style="color: var(--good)">批量打分完成</strong>
+            <strong v-else-if="batchScore.job.status === 'rate_limited'" style="color: var(--warn)">触发 429 限流已自动熔断</strong>
+            <strong v-else-if="batchScore.job.status === 'cancelled'" style="color: var(--warn)">已中止</strong>
+            <strong v-else style="color: var(--bad)">执行异常</strong>
+          </span>
+          <span class="num" v-if="batchScore.job.status === 'running' && batchScore.job.stage === 'followup'">
+            {{ batchScore.job.followup_done || 0 }} / {{ batchScore.job.followup_total || 0 }}
+          </span>
+          <span class="num" v-else>{{ batchScore.job.done }} / {{ batchScore.job.total }}</span>
+        </div>
+        <el-progress
+          :percentage="(batchScore.job.status === 'running' && batchScore.job.stage === 'followup')
+            ? (batchScore.job.followup_total ? Math.round(((batchScore.job.followup_done || 0) / batchScore.job.followup_total) * 100) : 0)
+            : (batchScore.job.total ? Math.round((batchScore.job.done / batchScore.job.total) * 100) : 100)"
+          :status="batchScore.job.status === 'completed' ? 'success' : batchScore.job.status === 'rate_limited' ? 'warning' : batchScore.job.status === 'failed' ? 'exception' : ''"
+        ></el-progress>
+        <div v-if="batchScore.job.status === 'rate_limited'" class="batch-rate-limit-notice">
+          <div><strong>{{ batchScore.job.rate_limit_message || 'API 触发 429 限流，已自动中止剩余批次' }}</strong></div>
+          <div v-if="(batchScore.job.total || 0) > (batchScore.job.done || 0)">
+            主评分已保存 {{ batchScore.job.succeeded }} 条，剩余 {{ Math.max(0, (batchScore.job.total || 0) - (batchScore.job.done || 0)) }} 条未完成。
+          </div>
+          <div v-else>
+            主评分已保存 {{ batchScore.job.succeeded }} 条。
+          </div>
+          <div v-if="batchScore.job.followup_total > batchScore.job.followup_done">
+            还有 {{ batchScore.job.followup_total - batchScore.job.followup_done }} 条待归因。
+          </div>
+          <div>额度恢复后，在相同范围内重新打分。开启跨会话返工归因可补跑未完成的归因。</div>
+        </div>
+        <div v-if="batchScore.job.current_task_name" style="font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">
+          当前：{{ batchScore.job.current_task_name }}
+        </div>
+        <div v-if="batchScore.job.status === 'running'" style="font-size: 11.5px; color: var(--ink-3)">
+          关闭此弹窗或浏览器后服务端会继续在后台执行，全成功完成后将自动关闭弹窗。
+        </div>
+        <div class="batch-stat-grid">
+          <div class="batch-stat-box">
+            <div class="batch-stat-label">成功 / 失败 / 敏感跳过</div>
+            <div class="batch-stat-val">{{ batchScore.job.succeeded }} / {{ batchScore.job.failed }} / {{ batchScore.job.skipped_sensitive || 0 }}</div>
+          </div>
+          <div class="batch-stat-box">
+            <div class="batch-stat-label">跨会话降分 / 待复核</div>
+            <div class="batch-stat-val">{{ batchScore.job.penalties_applied }} / {{ batchScore.job.flagged_manual_count }}</div>
+          </div>
+          <div class="batch-stat-box">
+            <div class="batch-stat-label">实耗 Tokens / 请求数</div>
+            <div class="batch-stat-val" style="font-size: 14px">{{ formatTokens(batchScore.job.total_input_tokens) }} · {{ formatInt(batchScore.job.api_requests || 0) }} 次</div>
+          </div>
+        </div>
+        <div v-if="batchScore.job.errors && batchScore.job.errors.length" class="batch-errors">
+          <div v-for="(err, idx) in batchScore.job.errors" :key="idx">{{ err }}</div>
+        </div>
+      </div>
+
+      <template #footer>
+        <div class="batch-dialog-footer">
+          <template v-if="batchScore.stage === 'preview'">
+            <el-button @click="batchScore.visible = false">取消</el-button>
+            <el-button
+              type="primary"
+              :loading="batchScore.starting"
+              :disabled="batchScore.loadingPreview || !batchScore.preview.eligible_count"
+              @click="startBatchScore"
+            >开始打分（{{ batchScore.preview.eligible_count }} 条）</el-button>
+          </template>
+          <template v-else-if="batchScore.job.status === 'running'">
+            <el-button type="warning" plain @click="cancelBatchScore">中止任务</el-button>
+          </template>
+          <template v-else>
+            <el-button type="primary" @click="batchScore.visible = false">关闭</el-button>
+          </template>
+        </div>
+      </template>
+    </el-dialog>
+    </div>
+  </div>
+
+  <script type="module" src="__STATIC_ROOT__/dashboard.mjs"></script>
+</body>
+</html>

@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>对话分享 · AI 任务看板</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23161513'/%3E%3Crect x='6' y='17' width='4.5' height='7' rx='1.5' fill='%23f6f5f2' fill-opacity='0.55'/%3E%3Crect x='13.75' y='12' width='4.5' height='12' rx='1.5' fill='%23f6f5f2' fill-opacity='0.9'/%3E%3Crect x='21.5' y='7' width='4.5' height='17' rx='1.5' fill='%234f8fe6'/%3E%3Crect x='6' y='26' width='20' height='1.5' rx='0.75' fill='%23f6f5f2' fill-opacity='0.28'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="https://unpkg.com/@highlightjs/cdn-assets@11.9.0/styles/github.min.css">
+  <!-- 对话内容不可信：Markdown 渲染后必须经 DOMPurify 过滤 -->
+  <script src="https://unpkg.com/marked@12.0.2/marked.min.js"></script>
+  <script src="https://unpkg.com/dompurify@3.2.4/dist/purify.min.js"></script>
+  <script src="https://unpkg.com/@highlightjs/cdn-assets@11.9.0/highlight.min.js"></script>
+
+  <style>
+    :root {
+      --page: #f6f5f2;
+      --surface: #ffffff;
+      --surface-2: #faf9f7;
+      --surface-raised: #efeee9;
+      --hover: #f5f4f0;
+      --border: rgba(22, 21, 19, 0.09);
+      --border-strong: rgba(22, 21, 19, 0.18);
+      --grid-line: rgba(22, 21, 19, 0.06);
+      --ink: #161513;
+      --ink-2: #4f4d48;
+      --ink-3: #6c6a64;
+      --accent: #2463b8;
+      --accent-soft: #ebf2fb;
+      --accent-border: rgba(36, 99, 184, 0.24);
+      --good: #1b7a43;
+      --good-bg: #eaf5ee;
+      --warn: #8c5c08;
+      --warn-bg: #fcf4e3;
+      --bad: #b53434;
+      --bad-bg: #fbecec;
+      --tok-in: #2463b8;
+      --tok-out: #c95d35;
+      --tok-cr: #1e8a64;
+      --tok-cw: #bd8317;
+      --radius-sm: 6px;
+      --radius-md: 8px;
+      --radius: 12px;
+      --shadow: 0 1px 2px rgba(22, 21, 19, 0.04);
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+      --mono: "SF Mono", "Cascadia Mono", "Consolas", ui-monospace, Menlo, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body {
+      background: var(--page);
+      color: var(--ink);
+      font-family: var(--font);
+      font-size: 14px;
+      line-height: 1.5;
+      overflow-wrap: break-word;
+      -webkit-font-smoothing: antialiased;
+    }
+    h1, h2 { text-wrap: balance; }
+    .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+    .nowrap { white-space: nowrap; }
+    .sid-wrap { overflow-wrap: anywhere; word-break: break-all; }
+
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 24px 24px 48px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 24px; }
+
+    .share-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+    .share-title-wrap { display: flex; align-items: flex-start; gap: 12px; min-width: 0; flex: 1; }
+    .share-title-wrap > div { min-width: 0; }
+    .brand-mark { width: 24px; height: 24px; margin-top: 2px; flex: none; display: block; }
+    .share-title { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.4; word-break: break-word; }
+    .share-meta { display: flex; gap: 12px; align-items: center; margin-top: 6px; font-size: 12px; color: var(--ink-3); flex-wrap: wrap; }
+    .model-tag { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); white-space: nowrap; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+    .expiry-chip {
+      font-size: 12px; color: var(--ink-3); background: var(--surface-2);
+      border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px 10px; white-space: nowrap;
+    }
+
+    .cost-pill { display: inline-block; padding: 2px 8px; border-radius: var(--radius-sm); line-height: 1.35; }
+    .cost-low { background: var(--good-bg); color: var(--good); }
+    .cost-warn { background: var(--warn-bg); color: var(--warn); }
+    .cost-high { background: var(--bad-bg); color: var(--bad); }
+
+    /* 会话账本摘要卡 */
+    .session-summary {
+      border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2);
+      margin-bottom: 16px; overflow: hidden;
+    }
+    .stat-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .stat-strip > div { padding: 12px 16px; border-left: 1px solid var(--border); }
+    .stat-strip > div:first-child { border-left: 0; }
+    .stat-strip .label { font-size: 12px; color: var(--ink-3); }
+    .stat-strip .value { font-size: 16px; font-weight: 500; margin-top: 4px; color: var(--ink); }
+    .stat-strip .sub { font-size: 11px; color: var(--ink-3); margin-top: 2px; }
+
+    .token-viz { padding: 12px 16px 16px; border-top: 1px solid var(--border); background: var(--surface); }
+    .token-viz-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; font-size: 12px; flex-wrap: wrap; }
+    .token-viz-title { color: var(--ink-2); font-weight: 500; }
+    .token-viz-hit { color: var(--ink-3); }
+    .token-viz-hit strong { color: var(--ink); font-weight: 500; }
+    .token-viz-bar {
+      display: flex; gap: 2px; height: 8px; width: 100%; border-radius: 4px;
+      overflow: hidden; background: var(--surface-raised); margin-bottom: 12px;
+    }
+    .token-viz-seg { height: 100%; min-width: 2px; }
+    .token-legend { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .token-legend-item { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; font-size: 12px; }
+    .token-legend-key { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); white-space: nowrap; }
+    .token-legend-val { text-align: right; white-space: nowrap; }
+    .token-legend-val strong { font-weight: 500; color: var(--ink); }
+    .token-legend-val span { color: var(--ink-3); font-size: 11px; margin-left: 4px; }
+
+    .drawer-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-size: 12px; color: var(--ink-3); }
+    .toggle-label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; color: var(--ink-2); }
+    .toggle-label input {
+      appearance: none; width: 32px; height: 18px; border-radius: 9px; background: var(--border-strong);
+      position: relative; margin: 0; cursor: pointer;
+      transition: background-color 150ms var(--ease);
+    }
+    .toggle-label input::after {
+      content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+      border-radius: 50%; background: var(--surface);
+      transition: transform 150ms var(--ease); box-shadow: 0 1px 2px rgba(22, 21, 19, 0.2);
+    }
+    .toggle-label input:checked { background: var(--accent); }
+    .toggle-label input:checked::after { transform: translateX(14px); }
+    .toggle-label input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .msgs { display: flex; flex-direction: column; gap: 12px; }
+    .msg-user {
+      align-self: flex-end; max-width: 88%; background: var(--accent-soft);
+      border: 1px solid var(--accent-border); border-radius: 12px 12px 4px 12px; padding: 12px 16px;
+    }
+    .msg-user .text { white-space: pre-wrap; word-break: break-word; color: var(--ink); font-size: 13px; line-height: 1.6; }
+    .msg-head { display: flex; justify-content: space-between; gap: 12px; font-size: 11px; color: var(--ink-3); margin-bottom: 6px; flex-wrap: wrap; }
+    .msg-ai { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; background: var(--surface); }
+    .msg-tool { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-3); padding: 4px; flex-wrap: wrap; }
+    .msg-tool.hidden-tool, .tool-group.hidden-tool { display: none; }
+    .msg-tool .chip {
+      font-family: var(--mono); font-size: 11px; background: var(--surface-2);
+      border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px 6px; color: var(--ink-2);
+    }
+    .msg-tool .line { flex: 1; min-width: 24px; height: 1px; background: var(--grid-line); }
+    .tool-group {
+      border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); overflow: hidden;
+    }
+    .tool-group-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%;
+      padding: 7px 10px; border: 0; background: transparent; color: var(--ink-2); font: inherit; font-size: 12px;
+      cursor: pointer; text-align: left; transition: background-color 150ms var(--ease);
+    }
+    .tool-group-bar:hover { background: var(--hover); }
+    .tool-group-bar:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .tool-group-left {
+      display: inline-flex; align-items: center; gap: 6px; flex: 1; min-width: 0;
+      overflow: hidden; white-space: nowrap;
+    }
+    .tool-group-chev { width: 12px; height: 12px; flex: none; color: var(--ink-3); transform: rotate(-90deg); transition: transform 160ms var(--ease); }
+    .tool-group.is-open .tool-group-chev { transform: rotate(0deg); }
+    .tool-group-time { color: var(--ink-3); flex: none; font-size: 11px; }
+    .tool-group-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); font-family: var(--mono); font-size: 11px; }
+    .tool-group-right { flex: none; white-space: nowrap; font-family: var(--mono); font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+    .tool-group-right .cost { color: var(--ink-2); font-weight: 500; }
+    .tool-group-body {
+      display: none; border-top: 1px solid var(--border); background: var(--surface);
+      padding: 6px 10px; flex-direction: column; gap: 6px;
+    }
+    .tool-group.is-open .tool-group-body { display: flex; }
+    .tool-group-step {
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+      font-size: 11px; color: var(--ink-3); padding: 4px 0; border-bottom: 1px solid var(--grid-line);
+    }
+    .tool-group-step:last-child { border-bottom: 0; }
+    .tool-group-step .chip {
+      font-family: var(--mono); font-size: 11px; background: var(--surface-2);
+      border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 1px 6px; color: var(--ink-2);
+    }
+    .tool-group-step .usage { margin-left: auto; }
+    .usage { font-family: var(--mono); font-size: 11px; color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .usage .cost { color: var(--ink-2); font-weight: 500; }
+
+    .md { font-size: 13px; color: var(--ink); overflow-wrap: break-word; line-height: 1.6; }
+    .md > :first-child { margin-top: 0; }
+    .md > :last-child { margin-bottom: 0; }
+    .md p { margin: 0 0 8px; }
+    .md ul, .md ol { padding-left: 20px; margin: 0 0 8px; }
+    .md img { max-width: 100%; height: auto; }
+    .md code { font-family: var(--mono); font-size: 12px; background: var(--hover); padding: 2px 6px; border-radius: 4px; overflow-wrap: anywhere; }
+    .md pre { max-width: 100%; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px 16px; overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 8px 0; }
+    .md pre code { background: none; padding: 0; overflow-wrap: normal; }
+    .md-table-wrap {
+      max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 8px 0;
+    }
+    .md table { width: auto; max-width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 12px; }
+    .md-table-wrap table { width: max-content; min-width: 100%; max-width: none; margin: 0; }
+    .md th, .md td { border: 1px solid var(--border); padding: 6px 10px; vertical-align: top; }
+    .md th { white-space: nowrap; background: var(--surface-2); font-weight: 500; text-align: left; }
+    .md td { min-width: 84px; }
+    .md a { color: var(--accent); overflow-wrap: anywhere; }
+
+    .state-box { padding: 64px 20px; text-align: center; color: var(--ink-3); }
+    .state-box h2 { margin: 0 0 8px; font-size: 16px; font-weight: 500; color: var(--ink); }
+    .state-box p { margin: 0; font-size: 13px; }
+    .price-warning { color: var(--warn); font-size: 12px; }
+
+    @media (max-width: 680px) {
+      .wrap { padding: 12px 12px max(32px, env(safe-area-inset-bottom, 0px)); }
+      .card { padding: 16px; }
+      .share-head { flex-direction: column; align-items: stretch; gap: 10px; }
+      .share-title-wrap { width: 100%; gap: 10px; }
+      .share-title { font-size: 16px; }
+      .share-meta { gap: 6px 10px; }
+      .expiry-chip { align-self: flex-start; }
+      .stat-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .stat-strip > div { padding: 10px 12px; }
+      .stat-strip > div:nth-child(odd) { border-left: 0; }
+      .stat-strip > div:nth-child(n + 3) { border-top: 1px solid var(--border); }
+      .stat-strip .value { font-size: 14px; }
+      .token-viz { padding: 12px; }
+      .token-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+      .msg-user { max-width: 94%; padding: 10px 12px; }
+      .msg-ai { padding: 12px; }
+      .msg-head { gap: 4px 8px; }
+      .usage { white-space: normal; }
+      .msg-tool .line { display: none; }
+      .msg-tool .usage { width: 100%; }
+      .tool-group-step .usage { width: 100%; margin-left: 0; }
+      .tool-group-desktop-usage { display: none; }
+      .md-table-wrap { margin: 10px -12px; padding: 0 12px 4px; max-width: none; }
+      .md-table-wrap th { padding: 8px 12px; }
+      .md-table-wrap td { min-width: 132px; max-width: 280px; padding: 8px 12px; line-height: 1.5; }
+      .md-table-wrap td:first-child { min-width: 104px; max-width: 200px; }
+    }
+    @media (max-width: 360px) {
+      .token-legend { grid-template-columns: 1fr; gap: 8px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <section id="root" class="card">
+      <div class="state-box"><p>正在加载分享的对话内容…</p></div>
+    </section>
+  </main>
+
+  <script>
+    const PALETTE = [
+      '#2463b8', '#c95d35', '#1e8a64', '#bd8317',
+      '#6b55b8', '#ba4b7c', '#187d7a', '#b84242',
+      '#4662c4', '#9c5618', '#338042', '#8246a1'
+    ];
+    const MODEL_SLOT = {
+      'Gemini 3.8 Flash': 0, 'Claude Opus 5.5': 1, 'Claude Sonnet 5.5': 2, 'Claude Haiku 5.5': 3,
+      'Gemini 4 Carbon': 3, 'Grok 4.7': 4, 'Gemini 4 Argon': 4,
+      'GPT-6.1 Sol': 5, 'GPT-6.2 Sol': 5, 'GPT-6 Astra': 6, 'GPT-6.2 Astra': 6,
+      'Claude Fable 5.2': 7, 'Gemini 4 Hydrogen': 8, 'Gemini 4 Helium': 9, 'Gemini 4 Neon': 10
+    };
+    const SOURCE_LABEL = { antigravity: 'Antigravity', claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build' };
+    const modelColor = (name) => {
+      if (!name) return '#b5b2a8';
+      if (name in MODEL_SLOT) return PALETTE[MODEL_SLOT[name]];
+      let h = 2166136261;
+      for (const ch of name) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+      return PALETTE[h % PALETTE.length];
+    };
+    const costClass = (v) => (v > 10 ? 'cost-high' : v > 3 ? 'cost-warn' : v > 1 ? 'cost-low' : '');
+    const formatInt = (num) => Number(num || 0).toLocaleString();
+    const formatTokens = (num) => {
+      if (!num) return '0';
+      if (num >= 1e9) return (num / 1e9).toFixed(num >= 1e10 ? 1 : 2) + 'B';
+      if (num >= 1e6) return (num / 1e6).toFixed(num >= 1e8 ? 0 : 1) + 'M';
+      if (num >= 1e3) return (num / 1e3).toFixed(num >= 1e5 ? 0 : 1) + 'k';
+      return String(num);
+    };
+    const escapeHtml = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+
+    const TOOL_RE = /\[工具调用: ([^\]]+)\]/g;
+    const PLACEHOLDERS = new Set(['模型已回复', '系统已输出', '思考完成 (模型已输出)']);
+    const splitAssistant = (content) => {
+      let text = content || '';
+      let tools = [...text.matchAll(TOOL_RE)].map((m) => m[1]);
+      text = text.replace(TOOL_RE, '');
+      const agy = text.match(/^执行工具调用: (.*)$/);
+      if (agy) {
+        tools = agy[1].split(',').map((s) => s.trim()).filter(Boolean);
+        text = '';
+      }
+      text = text.trim();
+      if (PLACEHOLDERS.has(text)) text = '';
+      return { tools, text };
+    };
+
+    const usageText = (m) => {
+      const parts = [`入 ${formatTokens(m.input_tokens)}`, `出 ${formatTokens(m.output_tokens)}`];
+      if (m.cache_read_tokens) parts.push(`读 ${formatTokens(m.cache_read_tokens)}`);
+      if (m.cache_write_tokens) parts.push(`写 ${formatTokens(m.cache_write_tokens)}`);
+      return parts.join(' ');
+    };
+
+    const simplifyToolName = (name) => String(name || '').replace(/^mcp_[^_]+_/, '');
+
+    const aggregateTools = (tools) => {
+      const map = new Map();
+      for (const raw of (tools || [])) {
+        if (!raw) continue;
+        const cur = map.get(raw);
+        if (cur) cur.count += 1;
+        else map.set(raw, { raw, short: simplifyToolName(raw), count: 1 });
+      }
+      return [...map.values()];
+    };
+
+    const renderMarkdown = (text) => {
+      try {
+        const clean = DOMPurify.sanitize(marked.parse(text));
+        const box = document.createElement('div');
+        box.innerHTML = clean;
+        box.querySelectorAll('table').forEach((tbl) => {
+          if (tbl.parentElement && tbl.parentElement.classList.contains('md-table-wrap')) return;
+          const wrap = document.createElement('div');
+          wrap.className = 'md-table-wrap';
+          tbl.parentNode.insertBefore(wrap, tbl);
+          wrap.appendChild(tbl);
+        });
+        return box.innerHTML;
+      } catch (e) {
+        return escapeHtml(text);
+      }
+    };
+
+    const showError = (title, desc) => {
+      const root = document.getElementById('root');
+      root.innerHTML = `<div class="state-box"><h2>${escapeHtml(title)}</h2><p>${escapeHtml(desc)}</p></div>`;
+    };
+
+    const BRAND_SVG = `
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="#161513"></rect>
+        <rect x="6" y="17" width="4.5" height="7" rx="1.5" fill="#f6f5f2" fill-opacity="0.55"></rect>
+        <rect x="13.75" y="12" width="4.5" height="12" rx="1.5" fill="#f6f5f2" fill-opacity="0.9"></rect>
+        <rect x="21.5" y="7" width="4.5" height="17" rx="1.5" fill="#4f8fe6"></rect>
+        <rect x="6" y="26" width="20" height="1.5" rx="0.75" fill="#f6f5f2" fill-opacity="0.28"></rect>
+      </svg>`;
+
+    const loadShared = async () => {
+      const m = window.location.pathname.match(/\/s\/([^/?#]+)/);
+      if (!m) return showError('分享链接无效', '链接格式不正确');
+      let token;
+      try {
+        token = decodeURIComponent(m[1]);
+      } catch (e) {
+        return showError('分享链接无效', '链接格式不正确');
+      }
+      let res;
+      try {
+        res = await fetch(`/s/api/${encodeURIComponent(token)}`);
+      } catch (e) {
+        return showError('加载失败', '无法连接服务器，请稍后重试');
+      }
+      if (res.status === 410) {
+        return showError('分享链接已过期', '该对话分享已超过有效期，请联系分享者重新获取链接');
+      }
+      if (!res.ok) {
+        return showError('分享链接不存在或已失效', '该对话分享可能已被取消或链接有误');
+      }
+      const t = await res.json();
+      const taskTitle = t.task_name || '未命名任务';
+      document.title = `${taskTitle} · 对话分享`;
+
+      const inp = t.input_tokens || 0, out = t.output_tokens || 0, cr = t.cache_read_tokens || 0, cw = t.cache_write_tokens || 0;
+      const total = t.total_tokens || inp + out + cr + cw;
+      const prompt = inp + cr + cw;
+      const hitRate = prompt ? `${((cr / prompt) * 100).toFixed(1)}%` : '—';
+      const breakdown = [
+        { label: '输入', raw: inp, color: 'var(--tok-in)' },
+        { label: '输出', raw: out, color: 'var(--tok-out)' },
+        { label: '读缓存', raw: cr, color: 'var(--tok-cr)' },
+        { label: '写缓存', raw: cw, color: 'var(--tok-cw)' }
+      ].map((c) => ({
+        ...c,
+        value: formatTokens(c.raw),
+        pct: total ? (c.raw / total) * 100 : 0,
+        sub: total ? `${((c.raw / total) * 100).toFixed(1)}%` : '—',
+        title: `${formatInt(c.raw)} tokens`
+      }));
+
+      const expiryText = t.share_expires_at ? `有效期至 ${String(t.share_expires_at).slice(5, 16).replace('T', ' ')}` : '免登录分享';
+      const msgs = (t.messages || []).map((msg) => msg.role === 'user' ? msg : { ...msg, ...splitAssistant(msg.content) });
+
+      const root = document.getElementById('root');
+      root.innerHTML = `
+        <header class="share-head">
+          <div class="share-title-wrap">
+            ${BRAND_SVG}
+            <div>
+              <h1 class="share-title">${escapeHtml(taskTitle)}</h1>
+              <div class="share-meta">
+                <span class="model-tag"><span class="dot" style="background:${modelColor(t.model_name)}"></span>${escapeHtml(t.model_name)}</span>
+                <span>${escapeHtml(SOURCE_LABEL[t.source] || t.source || '')}</span>
+                ${t.device_name ? `<span>${escapeHtml(t.device_name)}</span>` : ''}
+                <span class="num sid-wrap">${escapeHtml(t.session_id)}</span>
+              </div>
+            </div>
+          </div>
+          <span class="expiry-chip num">${escapeHtml(expiryText)}</span>
+        </header>
+
+        <div class="session-summary">
+          <div class="stat-strip">
+            <div><div class="label">时间</div><div class="value num"><span>${escapeHtml(t.task_date ? t.task_date.slice(5) : '')}</span> <span class="nowrap">${escapeHtml(t.start_time)}–${escapeHtml(t.end_time)}</span></div></div>
+            <div><div class="label">轮次</div><div class="value num">${escapeHtml(formatInt(t.rounds))}</div></div>
+            <div><div class="label">总 Tokens</div><div class="value num">${escapeHtml(formatTokens(t.total_tokens))}</div></div>
+            <div>
+              <div class="label">折合费用</div>
+              ${(() => {
+                const label = t.pricing_missing === true
+                  ? ((t.cost || 0) > 0 ? '含未定价' : '未配置价格')
+                  : (t.pricing_missing == null && (t.total_tokens || 0) > 0 && !(t.cost || 0) ? '价格待核' : '');
+                if (label) {
+                  const mainHtml = label === '含未定价'
+                    ? `<span class="cost-pill ${costClass(t.cost)}">${escapeHtml(t.cost_str)}</span> <span class="price-warning">· ${label}</span>`
+                    : `<span class="price-warning">${label}</span>`;
+                  const warnSub = label === '含未定价'
+                    ? '部分模型未配置价格'
+                    : `已知费用 ${escapeHtml(t.cost_str || '$0.00')}`;
+                  return `<div class="value num">${mainHtml}</div><div class="sub num">${warnSub}</div>`;
+                }
+                const subHtml = t.total_tokens
+                  ? `<div class="sub num">均 $${(((t.cost || 0) * 1e6) / t.total_tokens).toFixed(2)} / 百万</div>`
+                  : '';
+                return `<div class="value num"><span class="cost-pill ${costClass(t.cost)}">${escapeHtml(t.cost_str)}</span></div>${subHtml}`;
+              })()}
+            </div>
+          </div>
+
+          <div class="token-viz">
+            <div class="token-viz-head">
+              <span class="token-viz-title">Token 构成</span>
+              <span class="token-viz-hit num" title="读缓存 ÷（输入 + 读缓存 + 写缓存）">
+                缓存命中率 <strong>${escapeHtml(hitRate)}</strong>${prompt ? `（${escapeHtml(formatTokens(cr))} / ${escapeHtml(formatTokens(prompt))}）` : ''}
+              </span>
+            </div>
+            <div class="token-viz-bar" role="presentation">
+              ${breakdown.filter((c) => c.raw > 0).map((c) => `
+                <span class="token-viz-seg" style="width:${c.pct}%;background:${c.color}" title="${escapeHtml(c.label)}：${escapeHtml(c.title)}（${escapeHtml(c.sub)}）"></span>
+              `).join('')}
+            </div>
+            <div class="token-legend">
+              ${breakdown.map((c) => `
+                <div class="token-legend-item" title="${escapeHtml(c.title)}">
+                  <span class="token-legend-key"><span class="dot" style="background:${c.color}"></span><span>${escapeHtml(c.label)}</span></span>
+                  <span class="token-legend-val num"><strong>${escapeHtml(c.value)}</strong><span>${escapeHtml(c.sub)}</span></span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="drawer-bar">
+          <span class="num">${escapeHtml(formatInt(msgs.length))} 条消息</span>
+          <label class="toggle-label">
+            <input id="hide-tools" type="checkbox" role="switch">
+            <span>隐藏工具调用</span>
+          </label>
+        </div>
+
+        ${msgs.length ? '<div id="msgs" class="msgs"></div>' : '<div class="state-box"><p>这条任务没有上报对话记录</p></div>'}
+      `;
+
+      const listEl = document.getElementById('msgs');
+      if (listEl) {
+        const grouped = [];
+        let toolBuf = [];
+        const flushTools = () => {
+          if (!toolBuf.length) return;
+          grouped.push({ kind: 'tool_group', steps: toolBuf });
+          toolBuf = [];
+        };
+        for (const msg of msgs) {
+          if (msg.role !== 'user' && !msg.text) {
+            toolBuf.push(msg);
+          } else {
+            flushTools();
+            grouped.push({ kind: msg.role === 'user' ? 'user' : 'ai', msg });
+          }
+        }
+        flushTools();
+
+        const isNarrow = window.innerWidth <= 680;
+        for (const item of grouped) {
+          if (item.kind === 'user') {
+            const msg = item.msg;
+            const box = document.createElement('div');
+            box.className = 'msg-user';
+            box.innerHTML = `<div class="msg-head"><span>提问</span><span class="num">${escapeHtml(msg.created_at || '')}</span></div><div class="text"></div>`;
+            box.querySelector('.text').textContent = msg.content || '';
+            listEl.appendChild(box);
+          } else if (item.kind === 'tool_group') {
+            const steps = item.steps;
+            const allTools = steps.flatMap((s) => s.tools || []);
+            const agg = aggregateTools(allTools);
+            const totalCost = steps.reduce((s, x) => s + (Number(x.cost) || 0), 0);
+            const costStr = `$${totalCost.toFixed(2)}`;
+            const totUsage = {
+              input_tokens: steps.reduce((s, x) => s + (x.input_tokens || 0), 0),
+              output_tokens: steps.reduce((s, x) => s + (x.output_tokens || 0), 0),
+              cache_read_tokens: steps.reduce((s, x) => s + (x.cache_read_tokens || 0), 0),
+              cache_write_tokens: steps.reduce((s, x) => s + (x.cache_write_tokens || 0), 0),
+            };
+            if (!isNarrow && steps.length === 1) {
+              const msg = steps[0];
+              const box = document.createElement('div');
+              box.className = 'msg-tool';
+              const chips = agg.map((t) => `<span class="chip" title="${escapeHtml(t.raw)}">${escapeHtml(t.short)}${t.count > 1 ? ` ×${t.count}` : ''}</span>`).join('');
+              box.innerHTML = `
+                <span class="num">${escapeHtml(msg.created_at || '')}</span>
+                ${chips || '<span>模型输出</span>'}
+                <span class="line"></span>
+                <span class="usage">${escapeHtml(usageText(msg))} · <span class="cost">${escapeHtml(msg.cost_str || '$0.00')}</span></span>
+              `;
+              listEl.appendChild(box);
+            } else {
+              const box = document.createElement('div');
+              box.className = 'tool-group';
+              const t0 = steps[0].created_at || '';
+              const t1 = steps[steps.length - 1].created_at || '';
+              const timeStr = t0 && t1 && t0 !== t1 ? `${t0}–${t1}` : t0;
+              const prefix = steps.length > 1 ? `${steps.length} 步工具` : (allTools.length ? `工具×${allTools.length}` : '模型输出');
+              const namesStr = agg.map((t) => (t.count > 1 ? `${t.short} ×${t.count}` : t.short)).join(', ');
+              const summary = namesStr ? `${prefix} · ${namesStr}` : prefix;
+              const stepsHtml = steps.map((st) => {
+                const sAgg = aggregateTools(st.tools || []);
+                const chips = sAgg.map((t) => `<span class="chip" title="${escapeHtml(t.raw)}">${escapeHtml(t.short)}${t.count > 1 ? ` ×${t.count}` : ''}</span>`).join('');
+                return `<div class="tool-group-step"><span class="num">${escapeHtml(st.created_at || '')}</span>${chips || '<span>模型输出</span>'}<span class="usage">${escapeHtml(usageText(st))} · <span class="cost">${escapeHtml(st.cost_str || '$0.00')}</span></span></div>`;
+              }).join('');
+              box.innerHTML = `
+                <button type="button" class="tool-group-bar" aria-expanded="false">
+                  <span class="tool-group-left">
+                    <svg class="tool-group-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                    ${timeStr ? `<span class="tool-group-time num">${escapeHtml(timeStr)}</span>` : ''}
+                    <span class="tool-group-text">${escapeHtml(summary)}</span>
+                  </span>
+                  <span class="tool-group-right"><span class="tool-group-desktop-usage">${escapeHtml(usageText(totUsage))} · </span><span class="cost">${escapeHtml(costStr)}</span></span>
+                </button>
+                <div class="tool-group-body">${stepsHtml}</div>
+              `;
+              const bar = box.querySelector('.tool-group-bar');
+              bar.addEventListener('click', () => {
+                const open = box.classList.toggle('is-open');
+                bar.setAttribute('aria-expanded', open ? 'true' : 'false');
+              });
+              listEl.appendChild(box);
+            }
+          } else {
+            const msg = item.msg;
+            const box = document.createElement('div');
+            box.className = 'msg-ai';
+            const toolNames = aggregateTools(msg.tools || []).map((tl) => ` · ${escapeHtml(tl.short)}${tl.count > 1 ? ` ×${tl.count}` : ''}`).join('');
+            box.innerHTML = `
+              <div class="msg-head">
+                <span class="num">${escapeHtml(msg.created_at || '')}${toolNames}</span>
+                <span class="usage">${escapeHtml(usageText(msg))} · <span class="cost">${escapeHtml(msg.cost_str || '$0.00')}</span></span>
+              </div>
+              <div class="md">${renderMarkdown(msg.text)}</div>
+            `;
+            box.querySelectorAll('.md a').forEach((a) => {
+              a.setAttribute('target', '_blank');
+              a.setAttribute('rel', 'noopener noreferrer');
+            });
+            listEl.appendChild(box);
+          }
+        }
+        if (window.hljs) {
+          listEl.querySelectorAll('.md pre code').forEach((b) => window.hljs.highlightElement(b));
+        }
+      }
+
+      const toggle = document.getElementById('hide-tools');
+      if (toggle && listEl) {
+        toggle.addEventListener('change', () => {
+          listEl.querySelectorAll('.msg-tool, .tool-group').forEach((el) => el.classList.toggle('hidden-tool', toggle.checked));
+        });
+      }
+    };
+
+    loadShared();
+  </script>
+</body>
+</html>
